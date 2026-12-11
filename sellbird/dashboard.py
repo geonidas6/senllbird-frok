@@ -608,6 +608,58 @@ async def get_recommended():
 # ── Settings ──
 
 
+_model_catalog_cache: dict[str, tuple[float, list[str]]] = {}
+
+
+def _installed_brain_models(provider: str, refresh: bool = False) -> list[str]:
+    """List models through the same local CLI used for Sellbird inference."""
+    from sellbird.config import _MODEL_NAME_RE
+
+    if provider not in ("codex", "kilo", "claude"):
+        raise ValueError("CLI inconnue.")
+    cached = _model_catalog_cache.get(provider)
+    if not refresh and cached and time.monotonic() - cached[0] < 900:
+        return cached[1]
+    if not shutil.which(provider):
+        return []
+    # Claude Code does not expose a stable noninteractive model-list command.
+    if provider == "claude":
+        return []
+    command = [provider, "debug", "models"] if provider == "codex" else [provider, "models"]
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=25, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        logger.warning("Model catalog unavailable for %s: %s", provider, error)
+        return []
+    if result.returncode != 0 or len(result.stdout) > 2_000_000:
+        logger.warning("Model catalog unavailable for %s (code %s)", provider, result.returncode)
+        return []
+    if provider == "codex":
+        try:
+            from sellbird.codex import CodexError, model_tools_removable, parse_model_catalog, text_only_catalog
+            catalog = text_only_catalog(parse_model_catalog(result.stdout))
+            models = [name for name, entry in catalog.items()
+                      if entry.get("visibility") == "list" and model_tools_removable(entry)]
+        except (CodexError, ValueError) as error:
+            logger.warning("Codex model catalog unreadable: %s", error)
+            return []
+    else:
+        models = [line.strip() for line in result.stdout.decode("utf-8", "replace").splitlines()]
+    models = list(dict.fromkeys(name for name in models if _MODEL_NAME_RE.fullmatch(name)))
+    _model_catalog_cache[provider] = (time.monotonic(), models)
+    return models
+
+
+@app.get("/api/settings/models")
+async def get_brain_models(provider: str = "codex", refresh: bool = False):
+    try:
+        models = await asyncio.to_thread(_installed_brain_models, provider, refresh)
+    except ValueError as error:
+        return JSONResponse({"message": str(error)}, status_code=400)
+    return {"provider": provider, "models": models,
+            "available": bool(shutil.which(provider))}
+
+
 @app.get("/api/settings/config")
 async def get_config_editor():
     """The active non-secret configuration, for the dashboard's full editor."""
