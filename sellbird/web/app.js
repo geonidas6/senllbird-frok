@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 88371)
-Total output lines: 6177
-
 let currentTab = 'today';
 let companyDrill = false;      // true while viewing a single company's contacts
 let _companies = [], _prospects = [], _campaigns = [];
@@ -2120,7 +2117,2517 @@ async function loadOutbox() {
     _desk.editing = null;
     _desk.unsaved = null;
   }
-  if (_desk.i >= pending.length) _desk.i = …38371 tokens truncated…  ' hours while Sellbird runs, for posts from the last ' + d.lookback_days + ' days. Your agent can propose a term. Only you can turn one on.</p></div></section>' +
+  if (_desk.i >= pending.length) _desk.i = Math.max(0, pending.length - 1);
+  _desk.paused = !!data.paused;
+  _desk.total = Math.max(pending.length, Number(data.pending_total) || 0);
+  navCount('nav-outbox', _desk.total);
+  if (!_report) await loadAgentReport();
+  outboxAnswer(_desk.total);
+
+  actions.innerHTML = data.paused
+    ? onlyYou() + '<button class="btn btn-primary btn-sm" onclick="sendingToggle(\'resume\')">Resume sending</button>'
+    : '<button class="btn btn-secondary btn-sm" onclick="sendingToggle(\'pause\')">Pause all sending</button>';
+
+  // The kill switch gets a banner only when it's actually on — a permanent
+  // bar for a thing that isn't happening is just noise.
+  banner.innerHTML = sendingModeBanner(_sendingMode) + (data.paused
+    ? '<div class="banner bad">' + icon('alert') + '<div><b>Sending is paused</b>' +
+        '<p>' + escHtml(data.paused) + '. Approved mail stays queued until you resume.</p></div></div>'
+    : '');
+  // Only once there is mail to warn about: a fresh install sends nothing.
+  const anyMail = pending.length || (data.approved || []).length || (data.sent || []).length;
+  if (data.compliance_notice && anyMail) {
+    banner.innerHTML +=
+      '<div class="banner wait">' + icon('alert') + '<div><b>Add your postal address</b>' +
+        '<p>' + escHtml('Cold emails are going out without ' + [/postal_address/.test(data.compliance_notice) ? 'a postal address' : '',
+          /opt_out_line/.test(data.compliance_notice) ? 'a way to opt out' : ''].filter(Boolean).join(' or ') +
+          '. US law (CAN-SPAM) asks for both in every cold email.') + '</p>' +
+        '<div class="banner-acts">' + fixBtn('Add your address', 'company', 'co-c-address', 'btn-primary') + '</div></div></div>';
+  }
+
+  outboxLog();
+  desk.innerHTML = pending.length ? renderDesk(pending) :
+    '<div class="card">' + emptyState(icon('check'), 'Nothing to review',
+      _sendingMode && _sendingMode.mode === 'autopilot'
+        ? 'Autopilot is on, so Sellbird sends on its own. Anything it holds for you shows up here.'
+        : 'Every draft Sellbird writes lands here first. Approve one and it sends on schedule.') +
+    '</div>';
+
+  // Each group is a panel: a title, its count, one action.
+  const table = (title, rows, cols, action) => {
+    if (!rows || !rows.length) return '';
+    let h = '<section class="sec"><h2>' + title + ' <span class="h-right"><span class="count">' + rows.length + '</span>' + (action || '') + '</span></h2>' +
+      '<div class="table-scroll flat"><table class="nowrap clip"><thead><tr>' +
+      cols.map(c => '<th>' + c[0] + '</th>').join('') + '</tr></thead><tbody>';
+    for (const r of rows) {
+      h += '<tr>' + cols.map(c => '<td' + (c[2] ? ' class="muted"' : '') + '>' +
+        (c[3] ? c[1](r) : escHtml(String(c[1](r) ?? ''))) + '</td>').join('') + '</tr>';
+    }
+    return h + '</tbody></table></div></section>';
+  };
+  const go = (label, fn) => '<button type="button" class="linkq" onclick="' + fn + '">' + label + icon('chevron', 'chev') + '</button>';
+
+  list.innerHTML = '<div class="secs one">' +
+    table('Approved and scheduled', data.approved, [
+      ['To', r => r.to_email], ['Step', r => r.step], ['Subject', r => r.subject],
+      ['Sends', r => r.status === 'sending' ? badge(r.status) : escHtml(formatDate(r.send_at)), true, true],
+    ], go('See the calendar', "goTab('calendar')")) +
+    table('Recently sent', data.sent, [
+      ['To', r => r.to_email], ['Step', r => r.step], ['Subject', r => r.subject],
+      ['Sent', r => formatDate(r.sent_at), true],
+    ], go('Open the numbers', "openStat('sent')")) +
+    table('Didn\'t send', data.failed, [
+      ['To', r => r.to_email], ['Status', r => badge(r.status), false, true],
+      ['Reason', r => r.error, true], ['Updated', r => formatDate(r.updated_at), true],
+    ], go('Check your inboxes', "goTab('inboxes')")) + '</div>';
+}
+
+// A short "What [agent] did here": the writing and sending lines of the log.
+const OUTBOUND_ACTIONS = /^(write_|stage_campaign|email_sent|outbox|campaign|approve|reply_queued|send)/;
+function outboxLog() {
+  const el = document.getElementById('outbox-log');
+  if (!el || !_report) return;
+  const rows = (_report.log || []).filter(e => OUTBOUND_ACTIONS.test(e.action_type || '')).slice(0, 4);
+  el.innerHTML = '<section class="sec" style="margin-top:24px"><h2>Actions de ' + escHtml(agentName()) + ' ici</h2>' +
+    logHtml(rows, 'Encore aucune activité. Les rédactions et les envois de ' + agentName() + ' apparaîtront ici.') + '</section>';
+}
+
+const CONTACT_SOURCES = {
+  known_company_backfill: 'team page on their site',
+  company_website: 'team page on their site',
+  scraped_mailto: 'address published on their site',
+  linkedin_search: 'LinkedIn search',
+  hunter_domain_search: 'Hunter domain search',
+  job_board: 'job board',
+  web_search: 'web search',
+};
+
+// What the draft is built on, so every claim can be checked against it.
+function renderDeskContext(ctx) {
+  if (!ctx) return '';
+  const row = (k, v) => v ? '<div class="k">' + k + '</div><div class="v">' + v + '</div>' : '';
+  const href = safeHref(ctx.website);
+  const site = href
+    ? '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' +
+        escHtml(ctx.website.replace(/^https?:\/\//i, '')) + ' &#8599;</a>'
+    : '';
+  const who = [ctx.contact, ctx.contact_title].filter(Boolean).map(escHtml).join(' &middot; ');
+  const email = [ctx.email_status, ctx.score ? 'score ' + ctx.score : '']
+    .filter(Boolean).map(escHtml).join(' &middot; ');
+  const signals = Object.entries(ctx.signals || {})
+    .map(([k, v]) => escHtml(k) + ': <b>' + escHtml(v) + '</b>').join('<br>');
+  return '<div class="desk-context">' +
+    row('Company', escHtml(ctx.company)) +
+    row('Website', site) +
+    row('About', escHtml(ctx.description)) +
+    row('Contact', who) +
+    row('Found via', escHtml(Object.prototype.hasOwnProperty.call(CONTACT_SOURCES, ctx.contact_source)
+      ? CONTACT_SOURCES[ctx.contact_source] : ctx.contact_source)) +
+    row('Email', email) +
+    row('Signals', signals) +
+    row('Campaign', ctx.campaign ? escHtml(ctx.campaign) +
+      ' <span class="muted">(how they were found, not a fact about them)</span>' : '') +
+    row('Writer notes', escHtml(ctx.notes)) +
+  '</div>';
+}
+
+// ── Approval or autopilot ──
+// Approval (the default): every email waits in the Outbox for you.
+// Autopilot (channels.email.require_approval: false): Sellbird sends on its
+// own, and still holds what gate.autopilot_review flags. Turning autopilot
+// on takes typing the word; turning it off is one click and works at once.
+let _sendingMode = null, _autopilotArmed = false, _modeBusy = false;
+
+function sendingModeBanner(m) {
+  if (!m) return '';
+  if (m.mode === 'autopilot') {
+    return '<div class="banner wait mode-banner">' + icon('alert') + '<div><b>Autopilot is on</b>' +
+      '<p>Sellbird sends email on its own. It holds anything that links to a site that isn’t yours or ' +
+      'quotes its own instructions; those wait here' + (m.held ? ' (' + m.held + ' now)' : '') + '.</p></div>' +
+      '<button class="btn btn-secondary btn-sm" onclick="setSendingMode(\'approval\')"' +
+        (_modeBusy ? ' disabled' : '') + '>Turn off autopilot</button></div>';
+  }
+  const instantly = m.provider === 'instantly';
+  return '<div class="banner mode-banner">' + icon('check') + '<div><b>Approval mode</b>' +
+    '<p>' + (instantly
+      ? 'Instantly can’t hold single emails, so campaigns aren’t sent to Instantly until you turn on autopilot.'
+      : 'Every email Sellbird writes waits here until you approve it.') +
+    ' <a href="#" onclick="goTab(\'settings\');return false">About autopilot</a></p></div></div>';
+}
+
+function sendingModeCard(m) {
+  if (!m) return '<div class="card muted">Couldn’t read the sending mode.</div>';
+  const auto = m.mode === 'autopilot';
+  const instantly = m.provider === 'instantly';
+  const domains = (m.your_domains || []).map(escHtml).join(', ') || 'aucun pour le moment';
+  let html = '<div class="card mode-card"><h3>Mode d’envoi : ' + (auto ? 'Envoi automatique' : 'Validation manuelle') + '</h3>' +
+    '<p><b>Validation manuelle</b> (par défaut) : chaque e-mail rédigé par Sellbird, qu’il s’agisse d’un premier message, d’une relance ou d’une réponse, ' +
+      'attend dans la boîte d’envoi votre approbation.' +
+      (instantly ? ' Instantly ne peut pas retenir un e-mail isolé : les campagnes ne sont donc pas déployées dans ce mode.' : '') + '</p>' +
+    '<p><b>Envoi automatique</b> : Sellbird envoie selon le calendrier, dans la limite quotidienne et hors des heures de repos. ' +
+      'Les désinscriptions, les rejets et la pause générale restent actifs. Un e-mail vous est quand même soumis s’il renvoie vers un site extérieur, ' +
+      'donne une adresse extérieure ou cite les instructions de Sellbird : le contenu de sites et de réponses peut influencer la rédaction. ' +
+      'La première réponse après l’annulation d’une désinscription attend aussi votre validation.</p>' +
+    '<p class="muted">Domaines reconnus comme les vôtres : ' + domains + (m.booking_page ? ' ; votre page de réservation ' + escHtml(m.booking_page) : '') +
+      '. Ajoutez les autres dans <code>channels.email.link_domains</code> du fichier <code>' + escHtml(m.file) + '</code>, ou ' +
+      '<button type="button" class="linklike" onclick="copyPrompt(\'Ajoute mes autres sites web à channels.email.link_domains dans Sellbird.\')">demandez à votre agent</button>.</p>';
+  if (auto) {
+    html += '<div class="convo-actions"><span class="muted">Turning it off works at once: emails autopilot ' +
+      'approved that haven’t gone out come back to the Outbox.' +
+      (instantly ? ' Campaigns already on Instantly keep running until you pause them there.' : '') + '</span>' +
+      '<button class="btn btn-primary btn-sm" onclick="setSendingMode(\'approval\')"' +
+        (_modeBusy ? ' disabled' : '') + '>Turn off autopilot</button></div>';
+  } else if (_autopilotArmed) {
+    html += '<div class="convo-actions mode-confirm"><span class="muted">Approve a batch or two by hand first ' +
+      'and read what Sellbird writes. Type <b>autopilot</b> to turn it on. It starts from Sellbird’s next cycle.</span>' +
+      '<input class="form-input" id="autopilot-confirm" autocomplete="off" aria-label="Type autopilot to confirm" ' +
+        'oninput="document.getElementById(\'autopilot-go\').disabled = this.value.trim().toLowerCase() !== \'autopilot\'" ' +
+        'onkeydown="if (event.key === \'Enter\' && this.value.trim().toLowerCase() === \'autopilot\') setSendingMode(\'autopilot\')">' +
+      '<button class="btn btn-primary btn-sm" id="autopilot-go" disabled onclick="setSendingMode(\'autopilot\')">Turn on autopilot</button>' +
+      '<button class="btn btn-ghost btn-sm" onclick="_autopilotArmed=false;renderSendingModeCard()">Cancel</button></div>';
+  } else {
+    html += '<div class="convo-actions"><button class="btn btn-secondary btn-sm" ' +
+      'onclick="_autopilotArmed=true;renderSendingModeCard()">Turn on autopilot…</button></div>';
+  }
+  return html + '</div>';
+}
+
+function renderSendingModeCard() {
+  const el = document.getElementById('sending-mode-card');
+  if (el) el.innerHTML = sendingModeCard(_sendingMode);
+  const input = document.getElementById('autopilot-confirm');
+  if (input) input.focus();
+}
+
+async function loadSendingModeCard() {
+  const m = await api('/api/sending-mode');
+  _sendingMode = m && !m.error ? m : null;
+  renderSendingModeCard();
+}
+
+async function setSendingMode(mode) {
+  if (_modeBusy) return;
+  const body = {mode};
+  if (mode === 'autopilot') {
+    const input = document.getElementById('autopilot-confirm');
+    body.confirm = input ? input.value.trim().toLowerCase() : '';
+  }
+  _modeBusy = true;
+  document.querySelectorAll('.mode-banner button, .mode-card button').forEach(b => { b.disabled = true; });
+  try {
+    const res = await api('/api/sending-mode', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+    });
+    if (res && res.success) {
+      _autopilotArmed = false;
+      showToast(mode === 'autopilot'
+        ? 'Autopilot is on from Sellbird’s next cycle. Held emails still wait for you.'
+        : 'Autopilot is off. Every email waits for you' +
+          (res.requeued ? '; ' + res.requeued + ' queued by autopilot came back to the Outbox.' : '.') +
+          (_sendingMode && _sendingMode.provider === 'instantly'
+            ? ' Campaigns already on Instantly keep running: pause them in Instantly.' : ''), 'success');
+    } else {
+      showToast(failMsg(res, 'Couldn’t change the sending mode.'), 'error');
+    }
+  } finally {
+    _modeBusy = false;
+  }
+  loadSendingModeCard();
+  loadOutbox();
+}
+
+// Why autopilot sent this back for a human (sender: gate.autopilot_review).
+const HELD_PREFIX = 'held for your review: ';   // state.HELD_FOR_REVIEW
+function heldReason(item) {
+  const e = String((item && item.error) || '');
+  const why = e.startsWith(HELD_PREFIX) ? e.slice(HELD_PREFIX.length) : '';
+  return why.charAt(0).toUpperCase() + why.slice(1);
+}
+
+// The Outbox as the mockup draws it: a list of drafts, each opening in place
+// with the reason the person was picked, then Approve, Ask your agent, Skip.
+function draftWhy(it) {
+  const c = it.context || {};
+  const signals = Object.entries(c.signals || {}).slice(0, 3).map(([k, v]) => k + ': ' + v);
+  const text = c.notes || signals.join('; ');
+  const role = [c.contact_title, c.company].filter(Boolean).join(' at ');
+  return {text, role};
+}
+
+function renderDraft(it) {
+  const c = it.context || {};
+  const name = c.contact || it.to_email || '';
+  const parts = String(name).split(/[\s@.]+/);
+  const open = _desk.open === it.id;
+  const held = heldReason(it);
+  const editing = _desk.editing === it.id;
+  const why = draftWhy(it);
+  const first = String(c.contact || '').split(' ')[0] || 'this person';
+  const unsaved = (editing && _desk.unsaved) || {subject: it.subject || '', body: it.body || ''};
+  const fixedSubject = it.kind === 'reply' ? ' readonly title="A reply keeps its subject so it stays in the thread"' : '';
+  const added = it.kind === 'sequence' && !(it.body || '').trimEnd().endsWith(_desk.footer) ? _desk.footer : '';
+  const kind = held ? '<span class="tag t-bad" title="Sellbird held this instead of sending it">Held</span>'
+    : '<span class="tag">' + (it.kind === 'reply' ? 'Reply' : 'Email ' + escHtml(String(it.step || 1))) + '</span>';
+  const draft = editing
+    ? '<input id="desk-subject" class="desk-edit-subject" aria-label="Subject" value="' + escHtml(unsaved.subject) + '"' +
+        fixedSubject + ' oninput="deskKeep()">' +
+      '<textarea id="desk-body" class="desk-edit-body" aria-label="Email" rows="10" oninput="deskKeep()">' + escHtml(unsaved.body) + '</textarea>'
+    : '<div><div class="subject">' + escHtml(it.subject || '(no subject)') + '</div>' +
+      '<div class="body">' + escHtml(it.body) + '</div></div>';
+  const acts = editing
+    ? '<button class="btn btn-primary btn-sm" onclick="deskSave(' + jsq(it.id) + ')">Save</button>' +
+      '<button class="btn btn-sm" onclick="deskEdit(null)">Cancel</button>'
+    : '<button class="btn btn-primary btn-sm" onclick="outboxAct(' + jsq(it.id) + ',\'approve\')">Approve <kbd>A</kbd></button>' +
+      '<button class="btn btn-sm" onclick="askAboutDraft(' + jsq(it.id) + ')">Ask ' + escHtml(agentName()) + ' to change it</button>' +
+      '<button class="btn btn-sm" onclick="deskEdit(' + jsq(it.id) + ')">Edit <kbd>E</kbd></button>' +
+      '<button class="btn btn-ghost btn-sm" onclick="outboxAct(' + jsq(it.id) + ',\'reject\')">Skip <kbd>R</kbd></button>' +
+      onlyYou();
+  return '<div class="draft' + (open ? ' open' : '') + '" data-id="' + escHtml(it.id) + '"><div class="draft-in">' +
+    '<button type="button" class="draft-head" aria-expanded="' + open + '" aria-controls="dm-' + escHtml(it.id) + '" ' +
+      'onclick="toggleDraft(' + jsq(it.id) + ')">' +
+      '<span class="who" aria-hidden="true">' + initials(parts[0], parts[1]) + '</span>' +
+      '<span class="grow"><span class="t" style="display:block">' + escHtml(name) +
+        (c.company ? ' <span class="muted" style="font-weight:400">· ' + escHtml(c.company) + '</span>' : '') + '</span>' +
+        '<span class="s" style="display:block">' + escHtml(it.subject || '(no subject)') + '</span></span>' +
+      kind + icon('chevron', 'chev') + '</button>' +
+    '<div class="draft-body" id="dm-' + escHtml(it.id) + '"><div><div class="draft-mail">' +
+      '<div class="agentnote">' + SPARK_SVG + '<div><b>Why ' + escHtml(first) + ':</b> ' +
+        (why.text ? escHtml(why.text) : 'no reason was recorded for this one, so check their site before you approve.') +
+        (why.role ? ' ' + escHtml(why.role) + '.' : '') + '</div></div>' +
+      (held ? '<div class="banner wait">' + icon('alert') + '<div><b>Sellbird held this instead of sending it</b>' +
+        '<p>' + escHtml(held) + '. Read it first: text from a website or an email can try to steer what Sellbird writes.</p></div></div>' : '') +
+      '<p class="draft-to">To ' + escHtml(it.to_email) + ' · sends ' + escHtml(formatDate(it.send_at)) + '</p>' +
+      draft + (added ? '<div class="desk-footer" title="Added when it sends">' + escHtml(added) + '</div>' : '') +
+      '<div class="draft-acts">' + acts + '</div>' +
+    '</div></div></div></div></div>';
+}
+
+function renderDesk(items) {
+  if (!_desk.open || !items.some(x => x.id === _desk.open)) _desk.open = items.length ? items[0].id : null;
+  const free = approvable();
+  return '<section class="sec"><h2>Drafts' + (_desk.total > items.length
+      ? ' <span class="hint" style="margin-left:0">the first ' + items.length + ' of ' + _desk.total + '</span>' : '') +
+    ' <span class="h-right">' + onlyYou() +
+      (free && !_desk.paused ? '<button class="btn btn-primary btn-sm" onclick="outboxApproveAll()" ' +
+        'title="Emails Sellbird held are left for you to approve one by one">Approve all ' + free + '</button>' : '') +
+    '</span></h2><div class="drafts">' + items.map(renderDraft).join('') + '</div>' +
+    '<p class="w-f" style="margin:0;padding:10px 20px 12px;border-top:1px solid var(--line)">Keys: <kbd>J</kbd> <kbd>K</kbd> move, ' +
+      '<kbd>A</kbd> approve, <kbd>E</kbd> edit, <kbd>R</kbd> skip.</p></section>';
+}
+
+function paintDesk() {
+  const el = document.getElementById('outbox-desk');
+  if (el && _desk.items.length) el.innerHTML = renderDesk(_desk.items);
+}
+
+// How many Approve all would approve: every one waiting, less those Sellbird held.
+function approvable() {
+  const shown = _desk.items.length - _desk.items.filter(p => heldReason(p)).length;
+  return Math.max(shown, (_desk.total || 0) - _desk.items.filter(p => heldReason(p)).length);
+}
+
+// Open or close one draft in place. A second click mid-way reverses it:
+// the height is a transition, so it turns around from wherever it is.
+function toggleDraft(id) {
+  if (_desk.editing && _desk.editing !== id) { deskBusy(); return; }
+  openDraft(_desk.open === id ? null : id);
+}
+function openDraft(id) {
+  _desk.open = id;
+  document.querySelectorAll('#outbox-desk .draft').forEach(d => {
+    const on = d.dataset.id === _desk.open;
+    d.classList.toggle('open', on);
+    d.querySelector('.draft-head').setAttribute('aria-expanded', String(on));
+  });
+}
+
+function askAboutDraft(id) {
+  const it = _desk.items.find(x => x.id === id);
+  if (!it) return;
+  const c = it.context || {};
+  copyPrompt('In Sellbird, rewrite the draft to ' + (c.contact || it.to_email) + (c.company ? ' at ' + c.company : '') +
+    ' (outbox id ' + id + '). Keep the reason it found, keep it short, and leave it waiting for my approval.');
+}
+
+function deskEdit(id) {
+  _desk.editing = id;
+  _desk.unsaved = null;
+  if (id) _desk.open = id;
+  paintDesk();
+  if (id) document.getElementById('desk-body').focus();
+}
+
+// What's typed survives a re-render (switching tabs and back reloads the desk).
+function deskKeep() {
+  _desk.unsaved = {
+    subject: document.getElementById('desk-subject').value,
+    body: document.getElementById('desk-body').value,
+  };
+}
+
+// While a draft is being edited, nothing else may act on the stored version
+// of it: Save or Cancel first.
+function deskBusy() {
+  if (!_desk.editing) return false;
+  showToast('Save or cancel your edit first.', 'error');
+  return true;
+}
+
+async function deskSave(id) {
+  const subject = document.getElementById('desk-subject').value.trim();
+  const body = document.getElementById('desk-body').value.trim();
+  if (!subject || !body) { showToast('Subject and body are both required.', 'error'); return; }
+  let data = null;
+  try {
+    const r = await authFetch('/api/outbox/' + encodeURIComponent(id) + '/edit', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({subject: subject, body: body}),
+    });
+    if (await lockIfRefused(r)) return;
+    data = await r.json();
+  } catch {}
+  if (data && data.success) {
+    _desk.editing = null;
+    _desk.unsaved = null;
+    showToast('Saved. Still waiting for your approval.', 'success');
+    loadOutbox();
+  } else {
+    showToast((data && data.message) || 'Save failed.', 'error');
+  }
+}
+
+function deskGo(n) {
+  if (n < 0 || n >= _desk.items.length || deskBusy()) return;
+  _desk.i = n;
+  openDraft(_desk.items[n].id);
+  const row = document.querySelector('#outbox-desk .draft[data-id="' + CSS.escape(_desk.items[n].id) + '"] .draft-head');
+  if (row) row.focus({preventScroll: false});
+}
+
+// Keyboard review. Ignored while typing into a field, so Settings still works.
+document.addEventListener('keydown', e => {
+  if (currentTab !== 'outbox' || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (_desk.editing) {
+    const typing = /^(input|textarea)$/i.test(e.target.tagName || '');
+    if (e.key === 'Escape') { e.preventDefault(); deskEdit(null); }
+    else if (!typing && 'jkare'.includes(e.key.toLowerCase())) { e.preventDefault(); deskBusy(); }
+    return;
+  }
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || e.target.isContentEditable) return;
+  const at = Math.max(0, _desk.items.findIndex(x => x.id === _desk.open));
+  const cur = _desk.items[at];
+  const k = e.key.toLowerCase();
+  if (k === 'j') { e.preventDefault(); deskGo(at + 1); }
+  else if (k === 'k') { e.preventDefault(); deskGo(at - 1); }
+  else if (k === 'a' && cur) { e.preventDefault(); outboxAct(cur.id, 'approve'); }
+  else if (k === 'r' && cur) { e.preventDefault(); outboxAct(cur.id, 'reject'); }
+  else if (k === 'e' && cur) { e.preventDefault(); deskEdit(cur.id); }
+});
+
+// Approve or skip: the row folds away, the next draft opens, and the dock,
+// the tab count and the answer line change at the same moment.
+async function outboxAct(id, action) {
+  if (deskBusy()) return;
+  const data = await api('/api/outbox/' + encodeURIComponent(id) + '/' + action, {method: 'POST'});
+  if (!(data && data.success)) { showToast(failMsg(data, 'Action failed.'), 'error'); loadOutbox(); return; }
+  const at = _desk.items.findIndex(x => x.id === id);
+  const next = _desk.items[at + 1] || _desk.items[at - 1];
+  _desk.items = _desk.items.filter(x => x.id !== id);
+  const row = document.querySelector('#outbox-desk .draft[data-id="' + CSS.escape(id) + '"]');
+  showToast(action === 'approve' ? 'Approved. It sends on schedule.' : 'Skipped. This email won\'t go out.', 'success');
+  _desk.total = Math.max(_desk.items.length, (_desk.total || 0) - 1);
+  outboxCounts(_desk.total);
+  if (next) openDraft(next.id);
+  if (row) {
+    row.classList.add('leaving');
+    let gone = false;
+    const done = () => { if (gone) return; gone = true; row.remove(); loadOutbox(); };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) setTimeout(done, 150);
+    else setTimeout(done, 220);
+  } else loadOutbox();
+}
+
+// The Outbox's numbers everywhere they show, from one place.
+function outboxCounts(pending) {
+  const before = _counts['nav-outbox'] || 0;
+  navCount('nav-outbox', pending);
+  navCount('nav-outbound', Math.max(0, (_counts['nav-outbound'] || 0) - (before - pending)));
+  outboxAnswer(pending);
+  const approveAll = document.querySelector('#outbox-desk .sec > h2 .btn-primary');
+  const free = approvable();
+  if (approveAll) { if (free) approveAll.textContent = 'Approve all ' + free; else approveAll.remove(); }
+}
+
+function outboxAnswer(pending) {
+  setAnswer('outbox', pending ? toneBadge('warn', pending + ' waiting') : toneBadge('good', 'All approved'),
+    pending
+      ? agentWho() + ' wrote ' + plural(pending, 'email', 'emails') + ' that ' + (pending === 1 ? 'is' : 'are') +
+        ' waiting for you. Each one says why that person, so you can decide in a minute.'
+      : 'Aucune validation en attente. Les brouillons de ' + agentName() + ' apparaîtront ici.',
+    'Outbound');
+}
+
+async function outboxApproveAll() {
+  if (deskBusy()) return;
+  const data = await api('/api/outbox/approve-all', {method: 'POST'});
+  if (data && data.success) showToast('Approved ' + data.approved + ' email(s).' + (data.held
+    ? ' ' + data.held + ' Sellbird held ' + (data.held === 1 ? 'is' : 'are') + ' left for you to read and approve one by one.'
+    : ''), 'success');
+  else showToast(failMsg(data, 'Approve-all failed.'), 'error');
+  loadOutbox();
+}
+
+async function sendingToggle(action) {
+  const data = await api('/api/sending/' + action, {method: 'POST'});
+  if (data && data.success) showToast(action === 'pause' ? 'Sending paused.' : 'Sending resumed.', 'success');
+  else showToast(failMsg(data, action === 'pause' ? 'Could not pause sending.' : 'Could not resume sending.'), 'error');
+  loadOutbox();
+}
+
+const COMPANIES_PER_PAGE = 50;
+let _companiesPage = 0;
+
+async function loadCompanies() {
+  companyDrill = false;
+  const el = document.getElementById('companies-list');
+  const data = await api('/api/companies');
+  if (!data) { el.innerHTML = offlineState(); return; }
+  _companies = data;
+  if (!data.length) {
+    el.innerHTML = emptyState(icon('companies'), 'No companies yet',
+      'Confirm your <b>Signals</b>, then <b>Find businesses</b>, both under Set up. ' +
+      'OpenStreetMap is free and needs no account.');
+    return;
+  }
+  renderCompaniesPage(_companiesPage);
+}
+
+function renderCompaniesPage(page) {
+  const el = document.getElementById('companies-list');
+  const data = _companies;
+  const pages = Math.max(1, Math.ceil(data.length / COMPANIES_PER_PAGE));
+  _companiesPage = Math.min(Math.max(0, page), pages - 1);
+  const start = _companiesPage * COMPANIES_PER_PAGE;
+  let html = '<div class="table-card"><table class="nowrap"><thead><tr><th>Company</th>' +
+    '<th title="Company fit, 0-100: sector, decision maker, reachability, buying signal. Hover a score for why.">Fit</th>' +
+    '<th title="Hover a status for why the company was or wasn\'t contacted">Status</th>' +
+    '<th>Industry</th><th>Location</th><th class="num">Contacts</th><th>Added</th></tr></thead><tbody>';
+  data.slice(start, start + COMPANIES_PER_PAGE).forEach((c, j) => {
+    const i = start + j;
+    const website = c.website || (c.domain ? 'https://' + c.domain : '');
+    const domain = safeHref(website)
+      ? '<a href="' + safeHref(website) + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">' +
+        escHtml(c.domain || website.replace(/^https?:\/\//i, '')) + '</a>'
+      : escHtml(c.domain);
+    html += '<tr class="rowlink">' +
+      '<td><div class="cell-stack"><span class="cell-main"><a class="rowmain" href="#companies" onclick="showCompanyContacts(' + i +
+        ');return false">' + escHtml(c.name || c.domain || 'Unnamed') + '</a></span>' +
+        '<span class="cell-sub">' + domain + '</span></div></td>' +
+      '<td title="' + escHtml((c.fit_reasons || []).join(' · ')) + '">' +
+        (typeof c.fit === 'number' ? meterHtml(c.fit) : '') + '</td>' +
+      '<td title="' + escHtml(c.register_why || '') + '">' + escHtml(c.register_status || '') + '</td>' +
+      '<td>' + (c.industry ? '<span class="tag">' + escHtml(c.industry) + '</span>' : '') + '</td>' +
+      '<td>' + escHtml(c.location) + '</td>' +
+      '<td class="num">' + (c.contact_count || 0) + '</td>' +
+      '<td class="muted">' + relTime(c.created_at) + '</td></tr>';
+  });
+  const pager = pages > 1
+    ? ' &nbsp; <button class="btn btn-ghost btn-sm" ' + (_companiesPage === 0 ? 'disabled ' : '') +
+        'onclick="renderCompaniesPage(' + (_companiesPage - 1) + ')">&larr; Prev</button> ' +
+      'Page ' + (_companiesPage + 1) + ' of ' + pages +
+      ' <button class="btn btn-ghost btn-sm" ' + (_companiesPage >= pages - 1 ? 'disabled ' : '') +
+        'onclick="renderCompaniesPage(' + (_companiesPage + 1) + ')">Next &rarr;</button>'
+    : '';
+  el.innerHTML = html + '</tbody></table></div>' +
+    '<div class="table-foot">' + (start + 1) + '–' + Math.min(start + COMPANIES_PER_PAGE, data.length) +
+    ' of ' + data.length + ' compan' + (data.length === 1 ? 'y' : 'ies') + pager + '</div>';
+}
+
+// Basic facts about one company, above its contacts: where it came from,
+// why it fits, what's been done, and what Sellbird saw on its own site.
+function companyInfoCard(company, profile) {
+  const c = (profile && profile.company) || company;
+  const reg = (profile && profile.register) || {};
+  const obs = (profile && profile.observations) || [];
+  const link = (url, text) => safeHref(url)
+    ? '<a href="' + safeHref(url) + '" target="_blank" rel="noopener noreferrer">' + escHtml(text || url) + '</a>'
+    : escHtml(text || url || '');
+  const website = c.website || (c.domain ? 'https://' + c.domain : '');
+  const row = (k, v) => v ? '<tr><td class="muted" style="width:170px;vertical-align:top">' + k +
+    '</td><td style="white-space:normal">' + v + '</td></tr>' : '';
+  const latest = {};
+  for (const o of obs) {
+    const key = o.signal_code + '|' + (o.value_text || o.value_num);
+    if (!latest[key] && (o.value_text || o.value_num !== null)) latest[key] = o;
+  }
+  const by = code => Object.values(latest).filter(o => o.signal_code === code);
+  const list = (items, max) => items.slice(0, max).map(o =>
+    (o.evidence_url ? link(o.evidence_url, o.value_text || String(o.value_num)) : escHtml(o.value_text || String(o.value_num)))
+  ).join('<br>');
+  const people = by('DECISION_MAKER_TITLE').length ? by('DECISION_MAKER_TITLE') : by('CONTACT_FOUND');
+  const form = by('CONTACT_FORM_URL')[0];
+  const shown = new Set(['DECISION_MAKER_TITLE', 'CONTACT_FOUND', 'CONTACT_FORM_URL', 'HIRING_ROLE', 'FOUND_IN_SERP', 'TECH_STACK']);
+  const other = Object.values(latest).filter(o => !shown.has(o.signal_code));
+  let html = '<div class="card" style="margin-bottom:16px"><div class="card-head"><h3>' + escHtml(c.name || c.domain) + '</h3>' +
+    '<span class="meta">' + (typeof company.fit === 'number' ? 'Fit ' + company.fit + ' / 100' : '') + '</span></div>' +
+    '<table><tbody>' +
+    row('Website', link(website, c.domain || website)) +
+    row('Sector', escHtml(c.industry)) +
+    row('Area', escHtml(c.location)) +
+    row('Why selected', escHtml(reg.why_selected || (company.fit_reasons || []).join(' · '))) +
+    row('Status', '<b>' + escHtml(reg.status || company.register_status || '') + '</b>' +
+      (reg.why_not_contacted || company.register_why ? ': ' + escHtml(reg.why_not_contacted || company.register_why) : '')) +
+    row('People named on site', list(people, 8)) +
+    row('Contact form', form ? link(form.value_text, form.value_text) : '') +
+    row('Hiring', list(by('HIRING_ROLE'), 6)) +
+    row('Tech on website', escHtml(by('TECH_STACK').map(o => o.value_text).slice(0, 1).join(''))) +
+    row('Other signals', other.slice(0, 8).map(o => escHtml(o.label) + ': ' +
+      escHtml(o.value_text || String(o.value_num))).join('<br>')) +
+    row('Found via', c.source_url ? link(c.source_url, 'search result') + ' · ' + escHtml(c.source || '') : escHtml(c.source || '')) +
+    row('First found', escHtml((c.created_at || '').slice(0, 10))) +
+    '</tbody></table></div>';
+  return html;
+}
+
+async function showCompanyContacts(index) {
+  const company = _companies[index];
+  if (!company) return;
+  companyDrill = true;
+  const el = document.getElementById('companies-list');
+  const [data, profile] = await Promise.all([
+    api('/api/companies/' + encodeURIComponent(company.id) + '/contacts'),
+    api('/api/companies/' + encodeURIComponent(company.id) + '/profile'),
+  ]);
+  let html = '<button class="btn btn-ghost btn-sm" onclick="loadCompanies()" style="margin-bottom:12px">' +
+    '&larr; All companies</button>' + companyInfoCard(company, profile) +
+    '<div class="card flush"><div class="card-head"><h3>Contacts</h3>' +
+    '<span class="meta">' + escHtml([company.industry, company.location].filter(Boolean).join(' · ')) + '</span></div>';
+  if (!data || !data.length) {
+    html += '<div class="empty"><div class="copy">No contacts found at this company yet.</div></div></div>';
+  } else {
+    html += '<table><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>LinkedIn</th><th>Status</th><th>Source</th></tr></thead><tbody>';
+    for (const p of data) {
+      const phoneIcon = p.phone_verified ? ' <span class="muted">&#10003;</span>' : '';
+      html += '<tr><td><div class="cell-row"><span class="avatar">' + initials(p.first_name, p.last_name) + '</span>' +
+          '<div class="cell-stack"><span class="cell-main">' + escHtml(p.first_name) + ' ' + escHtml(p.last_name) + '</span>' +
+          '<span class="cell-sub">' + escHtml(p.title) + '</span></div></div></td>' +
+        '<td>' + escHtml(p.email) + emailTag(p) + '</td>' +
+        '<td>' + escHtml(p.phone) + phoneIcon + '</td>' +
+        '<td>' + (safeHref(p.linkedin_url) ? '<a href="' + safeHref(p.linkedin_url) + '" target="_blank" rel="noopener noreferrer">Profile</a>' : '') + '</td>' +
+        '<td>' + badge(p.status) + '</td><td class="muted">' + sourceLabel(p.source) + '</td></tr>';
+    }
+    html += '</tbody></table></div>';
+  }
+  el.innerHTML = html;
+}
+
+async function submitFeedback(entityType, entityId, promptText) {
+  const comment = prompt(promptText || 'Ajoutez votre commentaire :');
+  if (!comment) return;
+  const data = await api('/api/feedback', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({entity_type: entityType, entity_id: entityId, comment: comment})
+  });
+  if (data && data.success) showToast(entityType === 'campaign'
+    ? 'Saved. Sellbird follows it in the emails it writes from now on.'
+    : 'Saved. Sellbird uses it if it writes this person\'s first email (Gmail, SMTP or Microsoft 365).', 'success');
+  else showToast((data && data.message) || 'Could not save feedback.', 'error');
+}
+
+function fbProspect(i) {
+  const p = _prospects[i];
+  if (p) submitFeedback('contact', p.id, 'Que doit savoir Sellbird avant d’écrire à cette personne ?');
+}
+
+function fbCampaign(i) {
+  const c = _campaigns[i];
+  if (c) submitFeedback('campaign', c.id, 'Que doit changer Sellbird dans les prochains e-mails ? Par exemple : « plus courts ; ne pas mentionner les avis ».');
+}
+
+// Search and the stage filter live outside the list, so the 15-second refresh
+// re-renders rows without losing what you typed.
+let _contactQuery = '', _contactFilter = 'all', _contactSource = 'all';
+let _pipeline = null;   // /api/pipeline: stage and source names, sequence length
+const STAGE_FALLBACK = {new: 'New', talking: 'Talking', meeting_booked: 'Meeting booked',
+                        proposal: 'Proposal', won: 'Won', lost: 'Lost'};
+const STAGE_TONES = {talking: 'acc', meeting_booked: 'good', proposal: 'wait', won: 'good', lost: ''};
+
+function stageNames() { return (_pipeline && _pipeline.stage_labels) || STAGE_FALLBACK; }
+function stageOf(p) { return own(stageNames(), p.stage) ? p.stage : 'new'; }
+function sourceOf(p) { return p.lead_source || 'cold_email'; }
+function sourceName(key) {
+  const names = (_pipeline && _pipeline.source_labels) || {};
+  return own(names, key) || String(key || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+}
+
+async function loadProspects() {
+  const el = document.getElementById('prospects-table');
+  const [data, pipe] = await Promise.all([api('/api/prospects'), api('/api/pipeline')]);
+  if (!data) { el.innerHTML = offlineState(); return; }
+  _prospects = data;
+  if (pipe && !pipe.error) _pipeline = pipe;
+  if (Array.isArray(data)) {
+    const companies = new Set(data.map(x => x.company_id || x.company).filter(Boolean)).size;
+    const talking = data.filter(x => ['talking', 'meeting_booked', 'proposal'].includes(x.stage)).length;
+    setAnswer('prospects', toneBadge('info', plural(data.length, 'person', 'people')),
+      data.length
+        ? plural(data.length, 'person', 'people') + (companies ? ' at ' + plural(companies, 'company', 'companies') : '') + '. ' +
+          (talking ? talking + (talking === 1 ? ' is' : ' are') + ' talking to you.' : 'Nobody is talking to you yet.')
+        : agentName() + ' n’a encore trouvé aucun contact.',
+      'People');
+  }
+  lookingFor();
+  if (!data.length) {
+    el.innerHTML = emptyState(icon('contacts'), 'No one here yet',
+      'Sellbird hasn\'t found any prospects. Once it\'s running, the Scout agent searches the web for people matching your ideal customer profile in <b>sellbird.yaml</b>.');
+    return;
+  }
+  if (!document.getElementById('contact-rows')) {
+    el.innerHTML = '<div class="stages" id="contact-filters" role="group" aria-label="Filter by stage"></div>' +
+      '<div class="toolbar">' +
+      '<label class="search">' + icon('discover') +
+        '<input class="form-input" id="contact-search" type="search" placeholder="Search name, company, email" ' +
+        'aria-label="Search people" oninput="_contactQuery=this.value;renderContacts()"></label>' +
+      '<div class="chips" id="contact-sources" role="group" aria-label="Filter by source"></div>' +
+      '</div><div id="contact-rows"></div>';
+    // A rebuild after an offline blip must show the search still applied.
+    document.getElementById('contact-search').value = _contactQuery;
+  }
+  renderContacts();
+}
+
+// A quiet way from People to what Sellbird looks for: the signals you confirmed.
+async function lookingFor() {
+  const el = document.getElementById('people-signals');
+  if (!el) return;
+  const d = await api('/api/setup-status');
+  const sig = d && Array.isArray(d.checks) ? d.checks.find(c => c.id === 'signals') : null;
+  if (!sig) return;
+  el.querySelector('span').textContent = sig.confirmed ? 'Looking for: ' + plural(sig.confirmed, 'signal', 'signals')
+    : sig.proposed ? plural(sig.proposed, 'signal', 'signals') + ' to confirm' : 'Choose who to look for';
+}
+
+function contactMatches(p, f) {
+  return f === 'all' || stageOf(p) === f;
+}
+
+function setContactFilter(f) { _contactFilter = f; renderContacts(); }
+function setContactSource(s) { _contactSource = s; renderContacts(); }
+
+// Move someone to another stage. It sends nothing; a booking goes through
+// markMeeting, which also stops their follow-ups.
+async function setStage(i, stage) {
+  const p = _prospects[i];
+  if (!p || !stage) return;
+  if (stage === 'meeting_booked') { markMeeting(i); return; }
+  const res = await api('/api/prospects/' + encodeURIComponent(p.id) + '/stage', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({stage}),
+  });
+  if (res && res.success) showToast('Moved to ' + (own(stageNames(), stage) || stage) + '.', 'success');
+  else showToast(failMsg(res, 'Could not move them.'), 'error');
+  loadProspects();
+}
+
+async function markMeeting(i) {
+  const p = _prospects[i];
+  if (!p) return;
+  const when = prompt('Un rendez-vous est prévu avec ' + ([p.first_name, p.last_name].filter(Boolean).join(' ') || p.email) +
+    '. Ses relances s’arrêtent.\n\nQuand aura-t-il lieu ? Facultatif, par exemple 2026-03-10 15:00', '');
+  if (when === null) { loadProspects(); return; }
+  let starts = '';
+  if (when.trim()) {
+    const dt = new Date(when.trim().replace(' ', 'T'));
+    if (isNaN(dt)) { showToast('That time was not understood. Try 2026-03-10 15:00.', 'error'); return; }
+    starts = dt.toISOString();
+  }
+  const res = await api('/api/prospects/' + encodeURIComponent(p.id) + '/meeting', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({starts_at: starts}),
+  });
+  if (res && res.success) {
+    const n = (res.meeting && res.meeting.cancelled) || 0;
+    showToast('Meeting recorded.' + (n ? ' ' + n + ' queued email' + (n === 1 ? '' : 's') + ' cancelled.' : ' Follow-ups stop.'), 'success');
+  } else showToast(failMsg(res, 'Could not record the meeting.'), 'error');
+  loadProspects();
+}
+
+// One person as a row: who they are, where they stand, what you can do.
+function contactRow(p, i) {
+  const name = [p.first_name, p.last_name].filter(Boolean).map(escHtml).join(' ') || escHtml(p.email);
+  const role = [p.title, p.company].filter(Boolean).map(escHtml).join(', ');
+  const reach = [escHtml(p.email) + emailTag(p), p.phone ? escHtml(p.phone) +
+    (p.phone_verified ? ' <span class="verified" title="Phone verified">&#10003;</span>' : '') : '']
+    .filter(x => x.trim()).join(' · ');
+  const meta = [sourceLabel(p.source), p.score || p.score === 0 ? 'score ' + escHtml(String(p.score)) : '',
+    relTime(p.created_at)].filter(Boolean).join(' · ');
+  const optOut = p.status === 'opted_out' || p.opt_out_undone || _optOut.id === p.id
+    ? '<button class="btn btn-ghost btn-sm" onclick="toggleOptOut(' + i + ')" ' +
+      'aria-expanded="' + (_optOut.id === p.id) + '" title="What made Sellbird stop emailing them">' +
+      (p.status === 'opted_out' ? 'Why?' : 'Opt-out history') + '</button>' : '';
+  return '<div class="row rowlink">' +
+    '<span class="who" aria-hidden="true">' + initials(p.first_name, p.last_name) + '</span>' +
+    '<div class="grow"><p class="t">' + personLink(p.id, name) + '</p>' +
+      (role ? '<p class="s">' + role + '</p>' : '') +
+      (reach ? '<p class="s">' + reach + '</p>' : '') +
+      (p.next_step ? '<p class="s">Next: ' + escHtml(p.next_step) + '</p>' : '') +
+      '<p class="time">' + meta + '</p></div>' +
+    '<span class="tag' + (STAGE_TONES[stageOf(p)] ? ' ' + STAGE_TONES[stageOf(p)] : '') + '" title="Stage">' +
+      escHtml(stageNames()[stageOf(p)]) + '</span>' +
+    '<span class="tag" title="Where they came from">' + escHtml(sourceName(sourceOf(p))) + '</span>' +
+    badge(p.status) +
+    '<div class="row-acts">' + optOut +
+      (p.status === 'opted_out' ? '' :
+        '<select class="form-input stage-move" aria-label="Move ' + name + ' to a stage" onchange="setStage(' + i + ',this.value)">' +
+        '<option value="">Move to</option>' + Object.keys(stageNames()).filter(k => k !== stageOf(p)).map(k =>
+          '<option value="' + k + '">' + escHtml(stageNames()[k]) + '</option>').join('') + '</select>') +
+      '<button class="btn btn-ghost btn-sm" onclick="fbProspect(' + i + ')" ' +
+      'title="Tell Sellbird something before it writes to this person">Feedback</button></div>' +
+    '</div>' +
+    (_optOut.id === p.id ? '<div class="row-detail">' + optOutPanel(p) + '</div>' : '');
+}
+
+const CONTACTS_SHOWN = 200;   // rows drawn at once; search narrows the rest
+
+function renderContacts() {
+  const rowsEl = document.getElementById('contact-rows');
+  const filtersEl = document.getElementById('contact-filters');
+  if (!rowsEl) return;
+  const q = _contactQuery.trim().toLowerCase();
+  const found = p => !q || [p.first_name, p.last_name, p.company, p.email, p.title].join(' ').toLowerCase().includes(q);
+  const inSource = p => _contactSource === 'all' || sourceOf(p) === _contactSource;
+  const stages = [['all', 'Everyone']].concat(Object.keys(stageNames()).map(k => [k, stageNames()[k]]));
+  filtersEl.innerHTML = stages.map(f =>
+    '<button type="button" class="stage' + (f[0] === _contactFilter ? ' on' : '') + '" aria-pressed="' + (f[0] === _contactFilter) +
+      '" onclick="setContactFilter(\'' + f[0] + '\')"><b>' +
+      _prospects.filter(p => contactMatches(p, f[0]) && found(p) && inSource(p)).length + '</b><span>' + escHtml(f[1]) + '</span></button>'
+  ).join('');
+  const sources = [...new Set(_prospects.map(sourceOf))].sort();
+  const sourcesEl = document.getElementById('contact-sources');
+  if (sourcesEl) sourcesEl.innerHTML = [['all', 'All sources']].concat(sources.map(s => [s, sourceName(s)])).map(s =>
+    '<button type="button" class="chip-btn' + (s[0] === _contactSource ? ' on' : '') + '" aria-pressed="' + (s[0] === _contactSource) +
+      '" onclick="setContactSource(' + jsq(s[0]) + ')">' + escHtml(s[1]) + ' <b>' +
+      _prospects.filter(p => (s[0] === 'all' || sourceOf(p) === s[0]) && found(p)).length + '</b></button>').join('');
+
+  const rows = _prospects.map((p, i) => [p, i]).filter(([p]) => contactMatches(p, _contactFilter) && found(p) && inSource(p));
+  if (!rows.length) {
+    rowsEl.innerHTML = '<div class="w">' + emptyState(icon('discover'), 'No matches',
+      'Nothing matches that search and filter.') + '</div>';
+    return;
+  }
+  rowsEl.innerHTML = '<div class="w">' + rows.slice(0, CONTACTS_SHOWN).map(([p, i]) => contactRow(p, i)).join('') +
+    '<p class="w-f">' + (rows.length > CONTACTS_SHOWN ? 'Showing the first ' + CONTACTS_SHOWN + ' of ' : '') +
+    rows.length + ' of ' + _prospects.length + ' people' +
+    (rows.length > CONTACTS_SHOWN ? '. Search to narrow it down.' : '') + '</p></div>';
+}
+
+// Why someone is opted out, and undoing it. Sellbird never moves anyone off
+// "opted out" on its own, so a mistaken one (a bare "stop" that meant
+// something else) needs you: see what triggered it, then undo it here.
+let _optOut = {id: null, data: null, armed: false, busy: false};
+const OPT_OUT_RULES = {
+  phrase: 'Matched an opt-out phrase',
+  no_thanks: 'Matched “no thanks”',
+  only_words: 'Their reply was only an opt-out word',
+  model: 'The model’s judgement (no phrase matched)',
+};
+
+async function toggleOptOut(i) {
+  const p = _prospects[i];
+  if (!p) return;
+  if (_optOut.id === p.id) { _optOut = {id: null, data: null, armed: false, busy: false}; renderContacts(); return; }
+  _optOut = {id: p.id, data: null, armed: false, busy: false};
+  renderContacts();
+  const data = await api('/api/prospects/' + encodeURIComponent(p.id) + '/opt-out');
+  if (_optOut.id !== p.id) return;   // closed or switched meanwhile
+  _optOut.data = data || {error: true};
+  renderContacts();
+}
+
+function optOutPanel(p) {
+  const d = _optOut.data;
+  const name = escHtml([p.first_name, p.last_name].filter(Boolean).join(' ') || p.email);
+  if (!d) return '<div class="optout-panel muted">Loading…</div>';
+  if (d.error) return '<div class="optout-panel muted">Couldn’t load the opt-out record. Try again.</div>';
+  let html = '<div class="optout-panel"><h4>' + (d.opted_out ? 'Why Sellbird stopped emailing ' : 'Opt-out history for ') +
+    name + '</h4>';
+  if (d.recorded) {
+    html += '<p>' + escHtml(d.why) + '</p><div class="optout-meta">' +
+      escHtml(own(OPT_OUT_RULES, d.rule) || d.rule || '') + (d.at ? ' · ' + relTime(d.at) : '') + '</div>';
+  } else if (d.opted_out || (d.history || []).length) {
+    html += '<p>They opted out before Sellbird kept a record of why.' +
+      (d.message ? ' The last thing they wrote:' : ' There’s no reply from them on file.') + '</p>';
+  }
+  if (d.message) {
+    html += '<div class="thread-msg received"><div class="sender">' + escHtml(p.first_name || 'They') +
+      (d.at ? ' &middot; ' + relTime(d.at) : '') + '</div>' + escHtml(d.message) + '</div>';
+  }
+  const undone = (d.history || []).filter(h => h.action === 'opt_out_undone');
+  if (undone.length) {
+    html += '<div class="optout-meta">' + undone.map(h => 'You undid an opt-out ' + relTime(h.at)).join(' · ') + '</div>';
+  }
+  if (!d.opted_out) {
+    html += '<div class="convo-actions"><span class="muted">Not opted out now (' +
+      escHtml(statusMeta(d.status).label) + ').</span></div>';
+  } else if (_optOut.armed) {
+    html += '<div class="convo-actions"><span class="muted">Sellbird will treat them as having replied. Nothing is ' +
+      'sent automatically, emails the opt-out cancelled stay cancelled, and Sellbird’s answer to their next ' +
+      'reply waits for your approval, even on autopilot. Only undo it if they didn’t mean to opt out.</span>' +
+      '<button class="btn btn-primary btn-sm" onclick="undoOptOut()"' + (_optOut.busy ? ' disabled' : '') +
+        '>Confirm undo</button>' +
+      '<button class="btn btn-ghost btn-sm" onclick="_optOut.armed=false;renderContacts()">Cancel</button></div>';
+  } else {
+    html += '<div class="convo-actions"><button class="btn btn-secondary btn-sm" ' +
+      'onclick="_optOut.armed=true;renderContacts()">Undo opt-out</button></div>';
+  }
+  return html + '</div>';
+}
+
+async function undoOptOut() {
+  const id = _optOut.id;
+  if (!id || _optOut.busy) return;
+  _optOut.busy = true;
+  renderContacts();
+  const res = await api('/api/prospects/' + encodeURIComponent(id) + '/opt-out/undo', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({confirm: true}),
+  });
+  if (res && res.success) showToast('Opt-out undone. They’re marked as replied; Sellbird sends nothing on its own.', 'success');
+  else showToast(failMsg(res, 'Could not undo the opt-out. Try again.'), 'error');
+  if (_optOut.id !== id) return;
+  _optOut.armed = false;
+  _optOut.busy = false;
+  _optOut.data = await api('/api/prospects/' + encodeURIComponent(id) + '/opt-out') || {error: true};
+  loadProspects();
+}
+
+// From a conversation: the contact, with the opt-out record open.
+async function showOptOut(prospectId, email) {
+  goTab('prospects');
+  _contactQuery = email || '';
+  const search = document.getElementById('contact-search');
+  if (search) search.value = _contactQuery;
+  await loadProspects();
+  const i = _prospects.findIndex(p => p.id === prospectId);
+  if (i >= 0 && _optOut.id !== prospectId) toggleOptOut(i);
+}
+
+// Opens a filled-in compose window in whatever Gmail account the browser is
+// logged into. Nothing is sent from here — the user reads it and presses Send.
+// Same values as the Sender's _render, so a hand-sent email reads the same.
+function fillMergeVars(text, r) {
+  const inbox = r.source === 'company_inbox';
+  const vals = {
+    first_name: r.first_name || (inbox ? 'there' : ''), last_name: r.last_name || '',
+    company: r.company || '', title: r.title || '',
+    personalization: r.personalization_notes || '',
+  };
+  return String(text || '').replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => {
+    k = k.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(vals, k) ? vals[k] : m;
+  });
+}
+
+let _gmailBusy = false;  // one compose window per click, never two
+
+async function openInGmail(ci, si, ri) {
+  if (_gmailBusy) return;
+  const c = _campaigns[ci];
+  const step = c && (c.sequence || [])[si];
+  const r = c && (c.recipients || [])[ri];
+  if (!step || !r) return;
+  // Cold email carries the postal address and opt-out line, sent by hand too.
+  const filled = fillMergeVars(step.body, r).trimEnd();
+  const body = filled + (c.footer && !filled.endsWith(c.footer) ? '\n\n' + c.footer : '');
+  // authuser picks the Google account Sellbird sends as, not just whichever
+  // one the browser happens to be signed into.
+  const url = 'https://mail.google.com/mail/?view=cm&fs=1' +
+    (c.send_as ? '&authuser=' + encodeURIComponent(c.send_as) : '') +
+    '&to=' + encodeURIComponent(r.email) +
+    '&su=' + encodeURIComponent(fillMergeVars(step.subject, r)) +
+    '&body=' + encodeURIComponent(body);
+  const left = /\{\{\s*\w+\s*\}\}/.test(fillMergeVars(step.subject, r) + fillMergeVars(step.body, r));
+  // No 'noopener' feature string: with it window.open always returns null,
+  // so a blocked pop-up could not be told apart from a successful one. The
+  // tab opens blank right away (inside the click, so it isn't blocked) and
+  // only gets the draft once the send is recorded.
+  const w = window.open('', '_blank');
+  if (!w) {
+    showToast('Your browser blocked the Gmail tab. Allow pop-ups for this page and click again.', 'error');
+    return;
+  }
+  w.opener = null;
+  // Record the send BEFORE the user can press Send in Gmail, so Sellbird can
+  // never email them as well — not even if they forget to tick the box.
+  _gmailBusy = true;
+  let claimed = r.sent_by_hand;
+  try { if (!claimed) claimed = await markSent(ci, ri, true); } finally { _gmailBusy = false; }
+  if (!claimed) { w.close(); return; }
+  w.location.href = url;
+  if (left) showToast('This draft still has a {{placeholder}} in it. Fix it in Gmail before sending.', 'error');
+}
+
+async function markSent(ci, ri, sent) {
+  const r = (_campaigns[ci] && _campaigns[ci].recipients || [])[ri];
+  if (!r) return;
+  let res = null;
+  try {
+    const resp = await authFetch('/api/prospects/' + encodeURIComponent(r.id) + '/sent', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({sent}),
+    });
+    if (await lockIfRefused(resp)) return;
+    res = await resp.json();
+  } catch {}
+  const ok = !!(res && res.success);
+  if (!ok) showToast((res && res.message) || 'Could not save that. Try again.', 'error');
+  else if (!sent && res.sent) showToast('They already replied, so this stays marked as sent.');
+  else showToast(sent ? 'Marked as sent by you.' : 'Unmarked.', 'success');
+  loadCampaigns();
+  // True only when this call changed it: a status means they replied or
+  // opted out, 'already' means another click or tab got there first.
+  return ok && sent === !!res.sent && !res.status && !res.already;
+}
+
+// Where a campaign's people stand, as one stacked bar.
+function campaignProgress(c) {
+  const rs = c.recipients || [];
+  if (!rs.length) return '';
+  const count = st => rs.filter(r => st.includes(r.status)).length;
+  const parts = [
+    ['Contacted', count(['contacted']), 'c-accent'],
+    ['Replied', count(['replied']), 'c-active'],
+    ['Interested', count(['interested', 'meeting']), 'c-good'],
+    ['Waiting', count(['new', 'queued']), 'c-accent-soft'],
+  ];
+  const closed = rs.length - parts.reduce((x, p) => x + p[1], 0);
+  if (closed > 0) parts.push(['Closed out', closed, 'c-idle']);
+  return '<div class="campaign-progress"><div class="bar" role="img" aria-label="Where this campaign\'s people stand">' +
+    parts.filter(p => p[1]).map(p => '<span class="' + p[2] + '" style="width:' + (100 * p[1] / rs.length) +
+      '%" title="' + p[0] + ': ' + p[1] + '"></span>').join('') + '</div>' +
+    '<div class="campaign-legend">' + parts.filter(p => p[1]).map(p =>
+      '<span><i class="' + p[2] + '"></i>' + p[0] + ' <b>' + p[1] + '</b></span>').join('') + '</div></div>';
+}
+
+async function loadCampaigns() {
+  const el = document.getElementById('campaigns-list');
+  const data = await api('/api/campaigns');
+  if (!data) { el.innerHTML = offlineState(); return; }
+  _campaigns = data;
+  if (!data.length) {
+    el.innerHTML = emptyState(icon('campaigns'), 'No campaigns yet',
+      'The Writer agent hasn\'t drafted any sequences. It kicks in automatically once Sellbird has scored prospects to write for.');
+    return;
+  }
+  const pipe = await api('/api/pipeline');
+  if (pipe && !pipe.error) _pipeline = pipe;
+  const len = (_pipeline && _pipeline.sequence_length) || 3;
+  let html = '<p class="ask" style="margin:0 0 16px">New sequences are <b>' + len + ' email' + (len === 1 ? '' : 's') +
+    '</b> long. There is no fixed limit: set <code>writer.sequence_length</code> in sellbird.yaml, or ask your coding agent. ' +
+    'Follow-ups to a person stop on a reply, a booked meeting or an opt-out.</p>';
+  data.forEach((c, i) => {
+    let stepsHtml = '';
+    (c.sequence || []).forEach((step, s) => {
+      const sendBtns = (c.recipients || []).map((r, ri) => {
+        // Only offered when Sellbird can't send itself and this person can
+        // still be emailed (the server decides: can_send_by_hand).
+        if (r.sent_by_hand) {
+          const tick = '<label style="display:inline-flex;align-items:center;gap:4px;font-size:13px;cursor:pointer">' +
+            '<input type="checkbox" checked onchange="markSent(' + i + ',' + ri + ',this.checked)"> ' +
+            '&#10003; Sent by you</label>';
+          if (s === 0) return '<span class="rcpt-who">' + escHtml(r.email) + '</span>' + tick;
+          // Follow-ups are the user's too: Sellbird never emails someone they emailed.
+          return '<span class="rcpt-who">' + escHtml(r.email) + '</span>' +
+            '<button class="btn btn-secondary btn-sm" onclick="openInGmail(' + i + ',' + s + ',' + ri + ')">' +
+            'Open in Gmail</button>' +
+            '<span class="muted" style="font-size:12px">Sellbird won\'t send follow-ups to people you emailed yourself.</span>';
+        }
+        if (s !== 0) return '';
+        if (!r.can_send_by_hand) {
+          // Sellbird sends here; this only records an email the user already sent.
+          return r.can_mark_sent
+            ? '<label class="muted" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer">' +
+              '<input type="checkbox" onchange="markSent(' + i + ',' + ri + ',this.checked)"> ' +
+              'I already emailed ' + escHtml(r.email) + ' myself</label>'
+            : '';
+        }
+        const risky = r.email_status === 'risky'
+          ? ' <span class="mini t-waiting">Catch-all, may bounce</span>' : '';
+        return '<span class="rcpt-who">' + escHtml(r.email) + risky + '</span>' +
+          '<button class="btn btn-secondary btn-sm" onclick="openInGmail(' + i + ',' + s + ',' + ri + ')">' +
+          'Open in Gmail</button>' +
+          '<label><input type="checkbox" onchange="markSent(' + i + ',' + ri + ',this.checked)"> Mark as sent</label>'
+      }).filter(Boolean).map(x => '<div class="rcpt">' + x + '</div>').join('');
+      stepsHtml += '<div class="email-step"><span class="step-dot">' + escHtml(String(step.step || '?')) + '</span>' +
+        '<div><div class="step-num">' + (s === 0 ? 'First email' : 'Follow-up') +
+        (step.delay_days ? ' &middot; ' + escHtml(String(step.delay_days)) + ' days after the last' : '') + '</div>' +
+        '<div class="subject">' + escHtml(step.subject) + '</div>' +
+        '<div class="body">' + escHtml(step.body) + '</div>' +
+        (sendBtns ? '<div class="step-actions">' + sendBtns + '</div>' : '') +
+        '</div></div>';
+    });
+    const pc = (c.prospect_ids || []).length;
+    html += '<div class="campaign-card"><div class="campaign-top">' +
+      '<div class="campaign-title"><h3>' + escHtml(c.name || 'Untitled Campaign') + '</h3>' +
+        '<button class="btn btn-ghost btn-sm" onclick="fbCampaign(' + i + ')">Feedback</button></div>' +
+      '<div class="meta">' + badge(c.status) + '<span>' + pc + ' prospect' + (pc !== 1 ? 's' : '') + '</span>' +
+        '<span>' + (c.sequence || []).length + ' emails</span><span>Created ' + relTime(c.created_at) + '</span></div>' +
+      campaignProgress(c) + '</div>' +
+      '<div class="sequence">' +
+      (stepsHtml || '<p class="muted" style="font-size:13px;padding-top:16px">No email steps in this campaign.</p>') + '</div></div>';
+  });
+  el.innerHTML = html;
+}
+
+// The whole exchange in order: Sellbird's cold emails (from the Outbox), the
+// replies, Sellbird's answers, and any answer still waiting for approval.
+let _convos = [], _convoFilter = 'needs';
+const STAGE_LABELS = {
+  initial_outreach: 'Outreach', engaged: 'Engaged', qualifying: 'Qualifying', presenting: 'Presenting',
+  negotiating: 'Negotiating', closing: 'Closing', closed_won: 'Won', closed_lost: 'Lost',
+};
+const CONVO_FILTERS = [
+  ['needs', 'Needs you', c => !!c.draft || c.status === 'needs_human'],
+  ['open', 'Open', c => c.status !== 'closed' && c.status !== 'awaiting_reply'],
+  ['awaiting', 'Awaiting reply', c => c.status === 'awaiting_reply'],
+  ['closed', 'Closed', c => c.status === 'closed'],
+  ['all', 'All', () => true],
+];
+
+async function loadConversations() {
+  const el = document.getElementById('conversations-list');
+  const data = await api('/api/conversations?awaiting=1');
+  if (!data) { el.innerHTML = offlineState(); return; }
+  _convos = data;
+  if (!data.length) {
+    el.innerHTML = emptyState(icon('conversations'), 'No conversations yet',
+      'No prospects have replied so far. When they do, the Handler agent classifies each reply and responds. Every thread shows up here.');
+    return;
+  }
+  // Open on "Needs you" only when something needs you.
+  if (_convoFilter === 'needs' && !data.some(CONVO_FILTERS[0][2]))
+    _convoFilter = data.some(CONVO_FILTERS[1][2]) ? 'open' : 'all';
+  renderConversations();
+}
+
+function setConvoFilter(f) { _convoFilter = f; renderConversations(); }
+
+function renderConversations() {
+  const el = document.getElementById('conversations-list');
+  const filter = CONVO_FILTERS.find(f => f[0] === _convoFilter) || CONVO_FILTERS[CONVO_FILTERS.length - 1];
+  const bar = '<div class="toolbar"><div class="chips" role="group" aria-label="Filter conversations">' +
+    CONVO_FILTERS.map(f => '<button type="button" class="chip-btn' + (f[0] === filter[0] ? ' on' : '') + '" aria-pressed="' + (f[0] === filter[0]) +
+      '" onclick="setConvoFilter(\'' + f[0] + '\')">' + f[1] + ' <b>' +
+      _convos.filter(f[2]).length + '</b></button>').join('') + '</div></div>';
+  // Handed-to-you first, then drafts waiting; otherwise newest first (as served).
+  const rank = c => c.status === 'needs_human' ? 0 : c.draft ? 1 : 2;
+  const shown = _convos.filter(filter[2]).map((c, i) => [c, i])
+    .sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]);
+  if (!shown.length) {
+    el.innerHTML = bar + '<div class="card">' + emptyState(icon('check'), 'Nothing here',
+      'No conversation matches this filter.') + '</div>';
+    return;
+  }
+  el.innerHTML = bar + shown.map(convoCard).join('');
+}
+
+function convoCard(c) {
+  const items = (c.emails || []).map(e => ({ts: e.sent_at, email: e}))
+    .concat((c.thread || []).map(m => ({ts: m.timestamp, msg: m})))
+    .map(it => ({...it, key: +parseTs(it.ts)}))
+    // An item with no time goes last instead of scrambling the order.
+    .sort((a, b) => (isNaN(a.key) ? Infinity : a.key) - (isNaN(b.key) ? Infinity : b.key) || 0);
+  const first = c.first_name || 'Them';
+  const thread = items.map(it => {
+    if (it.email) {
+      return '<div class="thread-email"><div class="te-head">' + icon('campaigns') +
+        '<b>Email ' + escHtml(String(it.email.step)) + '</b><span>' + escHtml(it.email.subject) + '</span>' +
+        '<span class="te-when">' + relTime(it.email.sent_at) + '</span></div>' +
+        '<div class="te-body">' + escHtml(it.email.body) + '</div></div>';
+    }
+    const m = it.msg, sent = m.sender !== 'prospect';  // 'harvey' (the old name) is ours too
+    return '<div class="thread-msg ' + (sent ? 'sent' : 'received') + '"><div class="sender">' +
+      (sent ? 'Sellbird' : escHtml(first)) + ' &middot; ' + relTime(m.timestamp) + '</div>' +
+      escHtml(m.content) + '</div>';
+  }).join('');
+  const draft = c.draft
+    ? '<div class="thread-draft"><div class="sender">' + icon('pen') + 'Sellbird drafted a reply · waiting for you</div>' +
+      '<div class="td-body">' + escHtml(c.draft.body) + '</div>' +
+      '<button class="btn btn-primary btn-sm" onclick="goTab(\'outbox\')">Review in Outbox' + icon('arrow') + '</button></div>'
+    : '';
+  const name = [c.first_name, c.last_name].filter(Boolean).join(' ') || c.company || 'Unknown';
+  const stage = own(STAGE_LABELS, c.stage) ? '<span class="tag">' + STAGE_LABELS[c.stage] + '</span>' : '';
+  return '<div class="convo-card"><div class="convo-head' + (c.prospect_id ? ' rowlink' : '') + '">' +
+    '<span class="avatar">' + initials(c.first_name, c.last_name) + '</span>' +
+    '<div><h3>' + personLink(c.prospect_id, escHtml(name)) + '</h3><div class="sub">' +
+      escHtml([c.company, c.prospect_email].filter(Boolean).join(' · ')) + ' · ' + relTime(c.updated_at) + '</div></div>' +
+    // An escalation's intent badge says the same as its status: show one.
+    '<div class="tags">' + (c.intent && !(c.status === 'needs_human' && c.intent === 'escalate') ? badge(c.intent) : '') +
+      stage + badge(c.status) + '</div></div>' +
+    '<div class="thread">' + (thread || '<p class="muted" style="font-size:13px">No messages in this thread yet.</p>') +
+    draft + '</div>' + convoActions(c) + '</div>';
+}
+
+// Sellbird answers new replies only on open conversations: an escalated one
+// waits for you to reply yourself, then close it or hand it back.
+function convoActions(c) {
+  if (c.status === 'needs_human' && c.prospect_status === 'opted_out') {
+    // A complaint or legal threat from someone who opted out: handing it
+    // back wouldn't help, Sellbird never answers them.
+    return '<div class="convo-actions"><span class="muted">' + icon('alert') +
+      'Opted out, and Sellbird handed this to you. Reply from your inbox if you need to, then:</span>' +
+      '<button class="btn btn-secondary btn-sm" onclick="setConvoStatus(' + jsq(c.id) + ',\'closed\')">Close</button>' +
+      '<button class="btn btn-secondary btn-sm" onclick="showOptOut(' + jsq(c.prospect_id) + ',' + jsq(c.prospect_email) +
+      ')">Why opted out?</button></div>';
+  }
+  if (c.status === 'needs_human') {
+    return '<div class="convo-actions"><span class="muted">' + icon('alert') +
+      'Sellbird handed this to you. Reply from your inbox, then:</span>' +
+      '<button class="btn btn-secondary btn-sm" onclick="setConvoStatus(' + jsq(c.id) + ',\'open\')">Hand back to Sellbird</button>' +
+      '<button class="btn btn-secondary btn-sm" onclick="setConvoStatus(' + jsq(c.id) + ',\'closed\')">Close</button></div>';
+  }
+  if (c.status === 'open') {
+    return '<div class="convo-actions"><button class="btn btn-ghost btn-sm" onclick="setConvoStatus(' +
+      jsq(c.id) + ',\'closed\')">Close conversation</button></div>';
+  }
+  if (c.status === 'closed' && c.prospect_status === 'opted_out') {
+    // Reopening wouldn't help: Sellbird never answers someone who opted out.
+    return '<div class="convo-actions"><span class="muted">' + icon('alert') + 'Opted out. Sellbird won’t write to them.</span>' +
+      '<button class="btn btn-secondary btn-sm" onclick="showOptOut(' + jsq(c.prospect_id) + ',' + jsq(c.prospect_email) +
+      ')">Why opted out?</button></div>';
+  }
+  if (c.status === 'closed') {
+    return '<div class="convo-actions"><button class="btn btn-ghost btn-sm" onclick="setConvoStatus(' +
+      jsq(c.id) + ',\'open\')">Reopen</button></div>';
+  }
+  return '';
+}
+
+async function setConvoStatus(id, status) {
+  const data = await api('/api/conversations/' + encodeURIComponent(id) + '/status', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({status: status}),
+  });
+  if (data && data.success) showToast(status === 'open' ? 'Open again. Sellbird will answer the next reply.' : 'Closed. A new reply starts a new conversation.', 'success');
+  else showToast(failMsg(data, 'Could not update that conversation.'), 'error');
+  loadConversations();
+  loadToday();
+}
+
+// ── Inboxes: the main mailbox and the extra ones you connected ──
+
+const INBOX_STATE = {
+  sending: ['Sending', 't-good'],
+  paused: ['Paused', 't-waiting'],
+  not_connected: ['Not connected', 't-bad'],
+};
+const INBOX_KINDS = {
+  gmail: ['Gmail', 'Google Workspace or Gmail. Sign in with Google in your browser.'],
+  microsoft: ['Microsoft 365', 'Outlook or Microsoft 365. Sign in with Microsoft in your browser.'],
+  smtp: ['Other (SMTP)', 'Any other email host, with its SMTP server and password.'],
+};
+let _inboxes = null;
+let _inboxPoll = null;
+
+function inboxBadge(ib) {
+  const [label, tone] = INBOX_STATE[ib.state] || [ib.state, 't-idle'];
+  return '<span class="badge ' + tone + '">' + escHtml(label) + '</span>';
+}
+
+function inboxMeter(ib) {
+  const cap = Math.max(1, Number(ib.cold_cap) || 0);
+  const sent = Number(ib.cold_sent_today) || 0;
+  const pct = Math.min(100, Math.round(sent / cap * 100));
+  return '<div class="inbox-meter"><div class="line"><span>Cold emails today</span><span>' +
+    sent + ' / ' + Number(ib.cold_cap) + '</span></div>' +
+    '<div class="progress-bar"><div class="progress-fill ' + (pct >= 100 ? 'yellow' : 'green') +
+    '" style="width:' + pct + '%"></div></div></div>';
+}
+
+function inboxDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso.length === 10 ? iso + 'T00:00:00' : iso);
+  return isNaN(d) ? iso : d.toLocaleDateString('fr-FR', {month: 'short', day: 'numeric', year: 'numeric'});
+}
+
+async function loadInboxes() {
+  const el = document.getElementById('inboxes-list');
+  const actions = document.getElementById('inboxes-actions');
+  const data = await api('/api/inboxes');
+  if (!data) { el.innerHTML = offlineState(); return; }
+  _inboxes = data;
+  if (!data.native) {
+    actions.innerHTML = '';
+    el.innerHTML = emptyState(icon('inboxes'), 'Instantly sends for you',
+      'Sending through several of your own inboxes works with Gmail, Microsoft 365 or SMTP. ' +
+      'Set channels.email.provider in sellbird.yaml to one of those to use it.');
+    return;
+  }
+  actions.innerHTML = '<button class="btn btn-primary" onclick="openAddInbox()">' + icon('plus') +
+    'Add inbox</button>';
+
+  let html = '';
+  if (data.sending_paused) {
+    html += '<div class="notice wait"><b>All sending is paused:</b> ' + escHtml(data.sending_paused) +
+      '. Resume it in the Outbox.</div>';
+  }
+  const list = data.inboxes || [];
+  const sending = list.filter(i => i.state === 'sending');
+  const capToday = sending.reduce((n, i) => n + (Number(i.cold_cap) || 0), 0);
+  const sentToday = list.reduce((n, i) => n + (Number(i.cold_sent_today) || 0), 0);
+  const waiting = list.reduce((n, i) => n + (Number(i.first_emails_waiting) || 0), 0);
+  html += '<div class="inbox-summary">' +
+    '<span><b>' + list.length + '</b> ' + (list.length === 1 ? 'boîte' : 'boîtes') + ', <b>' + sending.length + '</b> actives</span>' +
+    '<span><b>' + sentToday + '</b>' + (capToday ? ' sur <b>' + Math.min(capToday, Number(data.max_daily_sends)) + '</b>' : '') + ' e-mails de prospection envoyés aujourd’hui</span>' +
+    '<span><b>' + waiting + '</b> premiers e-mails en attente d’envoi</span></div>';
+
+  html += '<div class="inbox-list">';
+  list.forEach((ib, i) => {
+    const letter = (ib.address || '?').charAt(0).toUpperCase();
+    const sub = [ib.name, ib.main ? 'Main mailbox' : (INBOX_KINDS[ib.provider === 'google' ? 'gmail' : ib.provider] || [ib.provider])[0]]
+      .filter(Boolean).join(' · ');
+    html += '<button class="inbox-row" onclick="openInbox(' + i + ')" aria-label="Open ' + escHtml(ib.address || 'main mailbox') + '">' +
+      '<span class="inbox-avatar" aria-hidden="true">' + escHtml(letter) + '</span>' +
+      '<span class="inbox-who"><div class="addr">' + escHtml(ib.address || '(main mailbox)') + '</div>' +
+      '<div class="sub">' + escHtml(sub) + '</div></span>' +
+      inboxBadge(ib) + inboxMeter(ib) +
+      '<span class="inbox-waiting"><b>' + Number(ib.first_emails_waiting) + '</b> en attente</span>' +
+      icon('chevron', 'chev') + '</button>';
+  });
+  html += '</div>';
+
+  if (!data.several) {
+    html += '<div class="card"><div class="card-title">Why add another inbox?</div><div class="inbox-help">' +
+      '<div class="inset"><h4>Send more each day</h4><p>Each inbox sends up to ' + Number(data.per_inbox_daily_cap) +
+      ' cold emails a day. Two inboxes, twice as many, all under your daily total of ' + Number(data.max_daily_sends) + '.</p></div>' +
+      '<div class="inset"><h4>Protect your main address</h4><p>Send cold email from a second domain, so a bad week never touches your everyday mail.</p></div>' +
+      '<div class="inset"><h4>Pick per campaign</h4><p>Choose which inboxes each campaign sends from. Replies always come back to the inbox that started the thread.</p></div>' +
+      '</div><div class="btn-group"><button class="btn btn-secondary" onclick="openAddInbox()">' + icon('plus') + 'Add inbox</button></div></div>';
+  }
+  el.innerHTML = html;
+}
+
+// The dialog: one inbox's detail, or adding one.
+
+function inboxDialog(html) {
+  const d = document.getElementById('inbox-dialog');
+  d.innerHTML = html;
+  if (!d.open) d.showModal();
+  return d;
+}
+
+function closeInboxDialog() {
+  if (_inboxPoll) { clearInterval(_inboxPoll); _inboxPoll = null; }
+  const d = document.getElementById('inbox-dialog');
+  if (d.open) d.close();
+}
+
+function inboxDialogHead(title, sub, extra) {
+  return '<div class="modal-head"><div><h3 id="inbox-dialog-title">' + title + '</h3>' +
+    (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div>' + (extra || '') +
+    '<button class="btn btn-ghost btn-sm btn-icon" onclick="closeInboxDialog()" aria-label="Close">' + icon('close') + '</button></div>';
+}
+
+function openInbox(i) {
+  const ib = (_inboxes && _inboxes.inboxes || [])[i];
+  if (!ib) return;
+  const campaigns = (_inboxes.campaigns || []);
+  const pools = _inboxes.pools || {};
+  const using = campaigns.filter(c => (pools[c.id] || []).includes(ib.id));
+  const everyInbox = campaigns.filter(c => !pools[c.id]);
+  let body = '';
+  if (ib.state === 'not_connected') {
+    body += '<div class="notice bad"><b>Not connected.</b> ' +
+      escHtml(ib.connect_hint || 'Sellbird can\'t sign in to it from this computer. Check the connection to see why, or remove it and add it again.') + '</div>';
+  }
+  if (ib.paused_reason) {
+    body += '<div class="notice wait"><b>Paused:</b> ' + escHtml(ib.paused_reason) + '</div>';
+  }
+  body += '<div class="modal-stats">' +
+    '<div class="inset"><div class="k">Cold today</div><div class="v">' + Number(ib.cold_sent_today) + ' / ' + Number(ib.cold_cap) + '</div></div>' +
+    '<div class="inset"><div class="k">First emails waiting</div><div class="v">' + Number(ib.first_emails_waiting) + '</div></div>' +
+    '<div class="inset"><div class="k">Warming up since</div><div class="v">' + (ib.warmup_started_at ? escHtml(inboxDate(ib.warmup_started_at)) : '<span class="muted">Established</span>') + '</div></div>' +
+    '</div>';
+  body += '<div class="modal-section"><h4>Campaigns sending from it</h4>';
+  if (!campaigns.length) body += '<p>No campaigns yet.</p>';
+  else {
+    const names = using.concat(everyInbox).map(c => escHtml(c.name || 'Untitled'));
+    const shown = names.slice(0, 6).join(', ') + (names.length > 6 ? ', and ' + (names.length - 6) + ' more' : '');
+    body += names.length ? '<p>' + shown + '</p>' : '<p>None. Every campaign has chosen other inboxes.</p>';
+    if (everyInbox.length) body += '<p class="form-hint">Campaigns that haven\'t chosen inboxes send from all of them.</p>';
+  }
+  body += '</div>';
+
+  if (ib.main) {
+    const kind = ib.provider === 'gmail' || ib.provider === 'microsoft' ? ib.provider : '';
+    if (ib.state === 'not_connected' && kind) {
+      const can = (_inboxes.can_connect || {})[kind];
+      body = '<div id="main-status"></div>' + (can
+        ? '<div class="notice bad"><b>Not connected.</b> Sign in to the mailbox Sellbird sends from.</div>' +
+          '<button class="btn btn-primary" id="main-go" onclick="connectMainMailbox(\'' + kind + '\')">Sign in with ' +
+          (kind === 'gmail' ? 'Google' : 'Microsoft') + '</button><div style="height:16px"></div>'
+        : connectSetupNotice(kind)) + body.replace(/<div class="notice bad"><b>Not connected.<\/b>[\s\S]*?<\/div>/, '');
+    }
+    body += '<div class="modal-section"><h4>Settings</h4><p>Your main mailbox comes from sellbird.yaml: ' +
+      'its address is persona.email, its daily cap is channels.email.per_inbox_daily_cap, and pausing it pauses ' +
+      'all sending, in the Outbox.</p></div>';
+    inboxDialog(inboxDialogHead(escHtml(ib.address || 'Main mailbox'), inboxBadge(ib) + ' Main mailbox') +
+      '<div class="modal-body">' + body + '</div>');
+    return;
+  }
+  const id = jsq(ib.id);
+  body += '<div class="modal-section"><h4>Daily cold-email cap</h4>' +
+    '<div class="inline-edit"><input class="form-input" id="ib-cap" type="number" min="1" max="500" inputmode="numeric" placeholder="Default (' +
+    Number(_inboxes.per_inbox_daily_cap) + ')" value="' + (ib.cap_is_yours ? Number(ib.cold_cap) : '') + '">' +
+    '<button class="btn btn-secondary" onclick="saveInboxCap(' + id + ')">Save</button></div>' +
+    '<div class="form-hint">Leave empty for the default. Warming inboxes start lower on their own.</div></div>';
+  body += '<div class="modal-section"><h4>Sender name</h4>' +
+    '<div class="inline-edit"><input class="form-input" id="ib-name" maxlength="100" placeholder="Your persona name" value="' + escHtml(ib.name || '') + '">' +
+    '<button class="btn btn-secondary" onclick="saveInboxName(' + id + ')">Save</button></div>' +
+    '<div class="form-hint">The name people see in From.</div></div>';
+  body += '<div class="modal-section"><h4>Remove this inbox</h4><p>Sellbird stops sending from it, and threads it started end. Its sign-in stays in secure storage.</p>' +
+    '<div class="inline-edit" style="margin-top:8px"><input class="form-input" id="ib-confirm" placeholder="Type ' + escHtml(ib.address) + ' to confirm">' +
+    '<button class="btn btn-danger" onclick="removeInbox(' + id + ')">Remove</button></div></div>';
+
+  const pauseBtn = ib.paused_reason
+    ? '<button class="btn btn-primary" onclick="inboxAction(' + id + ',\'resume\')">Resume sending</button>'
+    : '<button class="btn btn-secondary" onclick="inboxAction(' + id + ',\'pause\')"' + (ib.state === 'not_connected' ? ' disabled' : '') + '>Pause</button>';
+  inboxDialog(inboxDialogHead(escHtml(ib.address), inboxBadge(ib) + ' ' + escHtml(ib.name || '')) +
+    '<div class="modal-body">' + body + '</div>' +
+    '<div class="modal-foot"><button class="btn btn-ghost" onclick="testInbox(' + id + ')">Check connection</button>' + pauseBtn + '</div>');
+}
+
+async function inboxPost(path, body, done, keepOpen) {
+  const r = await api(path, {method: 'POST', headers: {'Content-Type': 'application/json'},
+                             body: JSON.stringify(body || {})});
+  if (r && r.success) {
+    if (done) showToast(done, 'success');
+    if (!keepOpen) closeInboxDialog();
+    loadInboxes();
+  } else showToast((r && r.message) || 'That didn\'t work.', 'error');
+  return r;
+}
+
+function inboxAction(id, action) {
+  inboxPost('/api/inboxes/' + encodeURIComponent(id) + '/' + action, {},
+            action === 'pause' ? 'Inbox paused' : 'Inbox sends again');
+}
+
+function saveInboxCap(id) {
+  const v = document.getElementById('ib-cap').value.trim();
+  inboxPost('/api/inboxes/' + encodeURIComponent(id) + '/cap', {cap: v === '' ? null : Number(v)}, 'Cap saved');
+}
+
+function saveInboxName(id) {
+  inboxPost('/api/inboxes/' + encodeURIComponent(id) + '/name',
+            {name: document.getElementById('ib-name').value.trim()}, 'Name saved');
+}
+
+function removeInbox(id) {
+  inboxPost('/api/inboxes/' + encodeURIComponent(id) + '/remove',
+            {confirm: document.getElementById('ib-confirm').value.trim().toLowerCase()}, 'Inbox removed');
+}
+
+async function testInbox(id) {
+  showToast('Checking the connection...', 'info');
+  const r = await api('/api/inboxes/' + encodeURIComponent(id) + '/test', {method: 'POST'});
+  if (r && r.success) showToast(r.detail || (r.ok ? 'Connected' : 'Not connected'), r.ok ? 'success' : 'error');
+  else showToast((r && r.message) || 'Couldn\'t check it.', 'error');
+}
+
+// Adding an inbox
+
+let _addKind = 'gmail';
+
+function openAddInbox(kind) {
+  if (kind) _addKind = kind;
+  const can = (_inboxes && _inboxes.can_connect) || {};
+  const picks = Object.keys(INBOX_KINDS).map(k =>
+    '<button class="provider-pick' + (k === _addKind ? ' on' : '') + '" onclick="openAddInbox(\'' + k + '\')" aria-pressed="' + (k === _addKind) + '">' +
+    '<b>' + INBOX_KINDS[k][0] + '</b><span>' + INBOX_KINDS[k][1] + '</span></button>').join('');
+  let form = '<div class="form-group"><label class="form-label" for="add-address">Email address</label>' +
+    '<input class="form-input" id="add-address" type="email" autocomplete="off" placeholder="you@yourdomain.com" oninput="updateAddCommand()"></div>' +
+    '<div class="form-row"><div class="form-group"><label class="form-label" for="add-name">Sender name <span class="optional-tag">optional</span></label>' +
+    '<input class="form-input" id="add-name" maxlength="100" placeholder="Your persona name"></div>' +
+    '<div class="form-group"><label class="form-label" for="add-warmup">Warming up since <span class="optional-tag">optional</span></label>' +
+    '<input class="form-input" id="add-warmup" type="date"></div></div>' +
+    '<div class="form-hint" style="margin:-8px 0 16px">Leave the date empty if this inbox has been sending normally for a while.</div>';
+  let note = '';
+  if (_addKind === 'smtp') {
+    form += '<div class="form-row"><div class="form-group"><label class="form-label" for="add-host">SMTP server</label>' +
+      '<input class="form-input" id="add-host" placeholder="smtp.yourhost.com"></div>' +
+      '<div class="form-group" style="max-width:110px"><label class="form-label" for="add-port">Port</label>' +
+      '<input class="form-input" id="add-port" type="number" value="587"></div></div>' +
+      '<div class="form-group"><label class="form-label" for="add-password">Password or app password</label>' +
+      '<input class="form-input" id="add-password" type="password" autocomplete="new-password"></div>' +
+      '<details class="more-fields"><summary>Username and IMAP (for reading replies)</summary>' +
+      '<div class="form-group"><label class="form-label" for="add-user">Username</label><input class="form-input" id="add-user" placeholder="Same as the address"></div>' +
+      '<div class="form-row"><div class="form-group"><label class="form-label" for="add-imap">IMAP server</label><input class="form-input" id="add-imap" placeholder="Same as the SMTP server"></div>' +
+      '<div class="form-group" style="max-width:110px"><label class="form-label" for="add-imap-port">Port</label><input class="form-input" id="add-imap-port" type="number" value="993"></div></div></details>';
+    note = '<p class="form-hint">The password goes straight to secure storage. Sellbird never shows it again.</p>';
+  } else if (!can[_addKind]) {
+    note = connectSetupNotice(_addKind);
+  } else {
+    note = '<p class="form-hint">A ' + INBOX_KINDS[_addKind][0] + ' sign-in opens in the browser on the computer running Sellbird. Sign in as the address above.</p>';
+  }
+  note += '<div class="modal-section"><h4>Or from your terminal</h4><div class="cmd-copy"><code id="add-cmd"></code>' +
+    '<button class="btn btn-secondary btn-sm" onclick="copyAddCommand()">Copy</button></div></div>';
+  const disabled = _addKind !== 'smtp' && !can[_addKind];
+  inboxDialog(inboxDialogHead('Add an inbox', 'Connect an inbox you already own. Sellbird sends from it and reads its replies.') +
+    '<div class="modal-body"><div class="provider-picks">' + picks + '</div><div style="height:16px"></div>' +
+    '<div id="add-status"></div>' + form + note + '</div>' +
+    '<div class="modal-foot"><button class="btn btn-ghost" onclick="closeInboxDialog()">Cancel</button>' +
+    '<button class="btn btn-primary" id="add-go" onclick="submitAddInbox()"' + (disabled ? ' disabled' : '') + '>' +
+    (_addKind === 'smtp' ? 'Connect' : 'Sign in with ' + (_addKind === 'gmail' ? 'Google' : 'Microsoft')) + '</button></div>');
+  updateAddCommand();
+}
+
+function updateAddCommand() {
+  const el = document.getElementById('add-cmd');
+  if (!el) return;
+  const addr = (document.getElementById('add-address').value || '').trim() || 'you@yourdomain.com';
+  el.textContent = 'sellbird inboxes connect ' + _addKind + ' --address ' + addr +
+    (_addKind === 'smtp' ? ' --smtp-host smtp.yourhost.com' : '');
+}
+
+function copyAddCommand() {
+  const text = document.getElementById('add-cmd').textContent;
+  navigator.clipboard.writeText(text).then(() => showToast('Copied', 'success'),
+    () => showToast('Couldn\'t copy. Select the command instead.', 'error'));
+}
+
+function addStatus(cls, html) {
+  const el = document.getElementById('add-status');
+  if (el) el.innerHTML = html ? '<div class="notice ' + cls + '">' + html + '</div>' : '';
+}
+
+// Where the browser sign-in's own app (Google OAuth client / Microsoft app
+// registration) is set up, when it isn't yet or doesn't look real.
+const CONNECT_SETUP = {
+  gmail: {
+    field: 'gmail-id',
+    steps: [
+      'In <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener noreferrer">Google Cloud Console</a>, pick or create a project and enable the Gmail API.',
+      'Under <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Credentials</a>, create an OAuth client ID of type <b>Desktop app</b>.',
+      'Paste its Client ID and Client secret in Sending and keys, under Gmail, and save.',
+      'Come back here and sign in.',
+    ],
+  },
+  microsoft: {
+    field: 'm365-client',
+    steps: [
+      'In <a href="https://entra.microsoft.com" target="_blank" rel="noopener noreferrer">Entra</a>, go to App registrations and register an app for your organization only.',
+      'Add the redirect URI <code>http://localhost:8766</code> as "Public client/native".',
+      'Paste the Application (client) ID and tenant ID in Sending and keys, under Microsoft 365, and save.',
+      'Come back here and sign in.',
+    ],
+  },
+};
+
+function connectSetupNotice(kind) {
+  const setup = CONNECT_SETUP[kind];
+  const problem = ((_inboxes && _inboxes.connect_problems) || {})[kind] || '';
+  return '<div class="notice info"><b>' + escHtml(problem) + '</b>' +
+    '<ol class="setup-steps">' + setup.steps.map(t => '<li>' + t + '</li>').join('') + '</ol>' +
+    '<button class="btn btn-secondary btn-sm" onclick="openSettingsAt(\'' + setup.field + '\')">Open Sending and keys</button></div>';
+}
+
+function openSettingsAt(fieldId) {
+  closeInboxDialog();
+  showTab('settings');
+  setTimeout(() => {
+    const el = document.getElementById(fieldId);
+    if (!el) return;
+    el.scrollIntoView({behavior: 'smooth', block: 'center'});
+    el.focus({preventScroll: true});
+  }, 300);
+}
+
+async function connectMainMailbox(kind) {
+  const go = document.getElementById('main-go');
+  if (go) go.disabled = true;
+  const status = document.getElementById('main-status');
+  const say = (cls, html) => { if (status) status.innerHTML = '<div class="notice ' + cls + '">' + html + '</div>'; };
+  say('info', 'Opening the sign-in...');
+  const r = await api('/api/inboxes/main/connect', {method: 'POST'});
+  if (!r || !r.success) {
+    if (go) go.disabled = false;
+    say('bad', escHtml((r && r.message) || 'That didn\'t work.'));
+    return;
+  }
+  say('wait', 'A ' + (kind === 'gmail' ? 'Google' : 'Microsoft') + ' sign-in opened in your browser. ' +
+    'Sign in as your sending address and allow access. This page updates when you\'re done.');
+  if (_inboxPoll) clearInterval(_inboxPoll);
+  _inboxPoll = setInterval(async () => {
+    const s = await api('/api/inboxes/connect/status');
+    if (!s || s.state === 'waiting') return;
+    clearInterval(_inboxPoll); _inboxPoll = null;
+    if (s.state === 'connected') {
+      showToast('Main mailbox connected', 'success');
+      closeInboxDialog(); loadInboxes();
+    } else {
+      if (go) go.disabled = false;
+      say('bad', escHtml(s.message || 'The sign-in didn\'t finish.'));
+    }
+  }, 1500);
+}
+
+async function submitAddInbox() {
+  const v = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+  const body = {address: v('add-address'), name: v('add-name'), warmup_started: v('add-warmup')};
+  const go = document.getElementById('add-go');
+  if (_addKind === 'smtp') {
+    Object.assign(body, {smtp_host: v('add-host'), smtp_port: Number(v('add-port') || 587),
+      password: document.getElementById('add-password').value, username: v('add-user'),
+      imap_host: v('add-imap'), imap_port: Number(v('add-imap-port') || 993)});
+  }
+  go.disabled = true;
+  addStatus('info', _addKind === 'smtp' ? 'Connecting and checking the sign-in...' : 'Opening the sign-in...');
+  const r = await api('/api/inboxes/connect/' + _addKind, {method: 'POST',
+    headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  if (!r || !r.success) {
+    go.disabled = false;
+    addStatus('bad', escHtml((r && r.message) || 'That didn\'t work.'));
+    return;
+  }
+  if (_addKind === 'smtp') {
+    showToast('Connected ' + r.address, 'success');
+    if (!r.test_ok) showToast('It\'s connected, but the check failed: ' + (r.test_detail || ''), 'error');
+    closeInboxDialog(); loadInboxes();
+    return;
+  }
+  addStatus('wait', 'A ' + (_addKind === 'gmail' ? 'Google' : 'Microsoft') + ' sign-in opened in your browser. ' +
+    'Sign in as <b>' + escHtml(body.address.toLowerCase()) + '</b> and allow access. This page updates when you\'re done.');
+  _inboxPoll = setInterval(async () => {
+    const s = await api('/api/inboxes/connect/status');
+    if (!s || s.state === 'waiting') return;
+    clearInterval(_inboxPoll); _inboxPoll = null;
+    if (s.state === 'connected') {
+      showToast('Connected ' + s.address, 'success');
+      if (s.message) showToast('It\'s connected, but the check failed: ' + s.message, 'error');
+      closeInboxDialog(); loadInboxes();
+    } else {
+      go.disabled = false;
+      addStatus('bad', escHtml(s.message || 'The sign-in didn\'t finish.'));
+    }
+  }, 1500);
+}
+
+async function loadActivity() {
+  const el = document.getElementById('activity-list');
+  const data = await api('/api/activity');
+  if (!data) { el.innerHTML = offlineState(); return; }
+  if (!data.length) {
+    el.innerHTML = emptyState(icon('activity'), 'No activity yet',
+      'Sellbird hasn\'t taken any actions. Every prospect found, email written, and reply handled will appear here the moment it happens.');
+    return;
+  }
+  let html = '<div class="card"><div class="timeline">';
+  let day = '';
+  for (const a of data) {
+    const label = dayLabel(a.created_at);
+    if (label !== day) { day = label; html += '<div class="tl-day">' + escHtml(label) + '</div>'; }
+    html += '<div class="tl-item' + (a.agent === 'main' ? ' quiet' : '') + '"><span class="tl-time">' + timeOfDay(a.created_at) + '</span>' +
+      '<span class="tl-icon">' + icon(own(AGENT_ICONS, a.agent) || 'activity') + '</span>' +
+      '<span class="tl-text">' + actionText(a) + '</span>' +
+      '<span class="tl-agent">' + escHtml(a.agent) + '</span></div>';
+  }
+  el.innerHTML = html + '</div></div>';
+}
+
+// ── Calendar: what goes out, day by day ──
+//
+// The Outbox holds every email with the time it is due. This lays a week of
+// it out by day: what is approved and scheduled, what still waits for you,
+// what went. The engine records that a meeting was agreed, not its time, so
+// meetings are a list under the week, not blocks inside it.
+
+// ── Calendar: a week of hours, a month of days, or a list when narrow ──
+// Mail is counted by the hour it goes out; a meeting with a time sits at it,
+// one without a time sits above the hours.
+
+let _calView = (() => { try { return sessionStorage.getItem('sb-cal') === 'month' ? 'month' : 'week'; } catch { return 'week'; } })();
+let _calAnchor = null;      // a Date inside the week or month on screen
+let _calDay = '';           // the day opened in the month view
+let _calData = null;
+const CAL_HOUR = 44;        // pixels per hour in the week grid
+const CAL_KINDS = {waiting: 'Waiting for you', scheduled: 'Scheduled', sent: 'Sent'};
+
+function isoDay(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function calToday() { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
+function calMonday(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
+function calRange() {
+  const a = _calAnchor || calToday();
+  if (_calView === 'week') return {start: calMonday(a), days: 7};
+  const first = new Date(a.getFullYear(), a.getMonth(), 1);
+  return {start: calMonday(first), days: 42};
+}
+function calMove(n) {
+  const a = new Date(_calAnchor || calToday());
+  if (n === 0) _calAnchor = calToday();
+  else if (_calView === 'week') { a.setDate(a.getDate() + 7 * n); _calAnchor = a; }
+  else { _calAnchor = new Date(a.getFullYear(), a.getMonth() + n, 1); }
+  _calDay = '';
+  loadCalendar();
+}
+function calSetView(v) {
+  _calView = v === 'month' ? 'month' : 'week';
+  try { sessionStorage.setItem('sb-cal', _calView); } catch { /* fine */ }
+  loadCalendar();
+}
+function calOpenDay(iso) {
+  _calDay = iso;
+  const body = document.getElementById('cal-day');
+  if (body && _calData) body.innerHTML = calDayHtml(_calData, iso);
+  document.querySelectorAll('.mcell').forEach(c => c.classList.toggle('sel', c.dataset.day === iso));
+}
+document.addEventListener('keydown', e => {
+  if (currentTab !== 'calendar' || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable], .chart svg')) return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); calMove(-1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); calMove(1); }
+  else if (e.key === 't' || e.key === 'T') calMove(0);
+});
+
+async function loadCalendar() {
+  const el = document.getElementById('calendar-body');
+  if (!el) return;
+  const r = calRange();
+  // Only the latest request draws: a week answer that arrives after you
+  // switched to Month must not be drawn as a month.
+  const seq = ++_calSeq;
+  el.classList.add('refetch');
+  const data = await api('/api/calendar?start=' + isoDay(r.start) + '&days=' + r.days + tzParam());
+  if (seq !== _calSeq) return;
+  el.classList.remove('refetch');
+  if (!data) { el.innerHTML = offlineState(); return; }
+  if (data.error) { el.innerHTML = emptyState(icon('alert'), 'Couldn\'t read the calendar', escHtml(data.error)); return; }
+  _calData = data;
+  const keep = el.querySelector('.calgrid-scroll');
+  const scrollTop = keep ? keep.scrollTop : null;
+  el.innerHTML = calendarHtml(data);
+  const grid = el.querySelector('.calgrid-scroll');
+  if (grid) grid.scrollTop = scrollTop !== null ? scrollTop : Math.max(0, (calFirstHour(data) - calStartHour(data)) * CAL_HOUR - 8);
+  if (!_calRO && typeof ResizeObserver !== 'undefined') {
+    _calRO = new ResizeObserver(() => {
+      const narrow = el.clientWidth < 640;
+      if (narrow !== _calNarrow && _calData && currentTab === 'calendar') el.innerHTML = calendarHtml(_calData);
+    });
+    _calRO.observe(el);
+  }
+  const inRange = (data.days || []).filter(d => _calView === 'week' || calInMonth(d.date));
+  const meetings = inRange.reduce((n, d) => n + calEntries(data, d.date).filter(e => e.kind === 'meet').length, 0);
+  const scheduled = inRange.reduce((n, d) => n + (d.scheduled || 0), 0);
+  const waiting = inRange.reduce((n, d) => n + (d.waiting || 0), 0);
+  const span = _calView === 'week' ? 'this week' : 'this month';
+  setAnswer('calendar', toneBadge('info', plural(meetings, 'meeting', 'meetings')),
+    (meetings ? plural(meetings, 'meeting', 'meetings') + ' ' + span : 'No meetings ' + span) +
+    (scheduled ? ', and ' + plural(scheduled, 'email goes', 'emails go') + ' out on schedule.' : '.') +
+    (waiting ? ' ' + plural(waiting, 'email waits', 'emails wait') + ' for your OK first.' : ''), 'Calendar');
+}
+let _calRO = null, _calNarrow = null, _calSeq = 0;
+
+function calInMonth(iso) {
+  const a = _calAnchor || calToday();
+  return iso.slice(0, 7) === isoDay(new Date(a.getFullYear(), a.getMonth(), 1)).slice(0, 7);
+}
+// The hours the week shows: 7 to 20, widened to fit anything outside them.
+function calHours(data) {
+  return (data.days || []).flatMap(d => calEntries(data, d.date).filter(e => e.h !== null).map(e => e.h));
+}
+function calStartHour(data) { return Math.max(0, Math.floor(Math.min(7, ...calHours(data)))); }
+function calEndHour(data) { return Math.min(24, Math.max(20, ...calHours(data).map(h => Math.floor(h) + 1))); }
+// The week opens scrolled to 8 in the morning, or the first thing before it.
+function calFirstHour(data) {
+  const hs = calHours(data).filter(h => h >= 6);
+  return Math.floor(Math.min(8, ...(hs.length ? hs : [8])));
+}
+function meetName(m) { return [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email || 'Someone'; }
+function localHM(ts) { const d = parseTs(ts); return isNaN(d) ? null : d.getHours() + d.getMinutes() / 60; }
+
+// Everything on one day, as entries: [{kind, label, sub, h, n, person}]
+function calEntries(data, iso) {
+  const d = (data.days || []).find(x => x.date === iso) || {};
+  const out = [];
+  // A meeting's day is your local day, not the stored (UTC) one.
+  (data.meetings || []).filter(m => m.starts_at ? isoDay(parseTs(m.starts_at)) === iso : m.day === iso).forEach(m => out.push({
+    kind: 'meet', h: m.starts_at ? localHM(m.starts_at) : null, label: meetName(m),
+    sub: 'Meeting' + (m.company ? ', ' + m.company : ''), person: m.id}));
+  (d.hours || []).slice().sort((a, b) => a.h - b.h).forEach(x => out.push({
+    kind: x.kind, h: x.h, n: x.n, label: plural(x.n, 'email', 'emails'), sub: CAL_KINDS[x.kind] || ''}));
+  if (d.replies) out.push({kind: 'reply', h: null, n: d.replies, label: plural(d.replies, 'reply', 'replies'), sub: 'New conversations'});
+  return out;
+}
+function calWhen(h) {
+  if (h === null || h === undefined) return '';
+  const d = new Date(); d.setHours(Math.floor(h), Math.round((h % 1) * 60), 0, 0);
+  return d.toLocaleTimeString('fr-FR', {hour: 'numeric', minute: '2-digit'});
+}
+function calEntryClick(e) {
+  return e.person ? 'openPerson(' + jsq(e.person) + ')' : e.kind === 'reply' ? "goTab('conversations')" : "goTab('outbox')";
+}
+
+function calendarHtml(data) {
+  const el = document.getElementById('calendar-body');
+  _calNarrow = !!el && el.clientWidth < 640;
+  const r = calRange();
+  const a = _calAnchor || calToday();
+  const end = new Date(r.start); end.setDate(end.getDate() + 6);
+  const md = d => d.toLocaleDateString('fr-FR', {month: 'short', day: 'numeric'});
+  const title = _calView === 'week'
+    ? md(r.start) + ' to ' + (r.start.getMonth() === end.getMonth() ? String(end.getDate()) : md(end)) + ', ' + end.getFullYear()
+    : a.toLocaleDateString('fr-FR', {month: 'long', year: 'numeric'});
+  const onToday = _calView === 'week' ? isoDay(r.start) === isoDay(calMonday(calToday()))
+    : a.getFullYear() === calToday().getFullYear() && a.getMonth() === calToday().getMonth();
+  const bar = '<div class="calbar"><h2 class="cal-title">' + escHtml(title) + '</h2>' +
+    '<div class="cal-nav"><button type="button" class="btn btn-secondary btn-sm btn-icon" aria-label="Previous ' + _calView + '" title="Previous (left arrow)" onclick="calMove(-1)">' +
+      '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>' +
+      '<button type="button" class="btn btn-secondary btn-sm" onclick="calMove(0)"' + (onToday ? ' aria-disabled="true"' : '') + ' title="Today (T)">Today</button>' +
+      '<button type="button" class="btn btn-secondary btn-sm btn-icon" aria-label="Next ' + _calView + '" title="Next (right arrow)" onclick="calMove(1)">' +
+      '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button></div>' +
+    '<div class="seg" role="group" aria-label="View">' + [['week', 'Week'], ['month', 'Month']].map(v =>
+      '<button type="button" class="' + (v[0] === _calView ? 'on' : '') + '" aria-pressed="' + (v[0] === _calView) + '" onclick="calSetView(\'' + v[0] + '\')">' + v[1] + '</button>').join('') +
+    '</div></div>';
+  const paused = data.paused ? '<div class="banner bad">' + icon('alert') + '<div><b>Sending is paused</b><p>' +
+    escHtml(data.paused) + '. Scheduled mail stays queued until you resume it.</p>' +
+    '<div class="banner-acts">' + fixBtn('Open the Outbox', 'outbox', '', 'btn-secondary') + '</div></div></div>' : '';
+  let body;
+  if (_calNarrow) body = calAgendaHtml(data);
+  else if (_calView === 'week') body = calWeekHtml(data);
+  else body = calMonthHtml(data) + '<div id="cal-day">' + calDayHtml(data, _calDay || (calInMonth(isoDay(calToday())) ? isoDay(calToday()) : '')) + '</div>';
+  const key = '<div class="keyrow"><span><i class="ckey waiting"></i>Waiting for you</span><span><i class="ckey scheduled"></i>Scheduled</span>' +
+    '<span><i class="ckey sent"></i>Sent</span><span><i class="ckey meet"></i>Meeting</span></div>';
+  return paused + '<section class="sec cal">' + bar + body + key + '</section>' + calMeetingsHtml(data);
+}
+
+function calWeekHtml(data) {
+  const today = isoDay(calToday());
+  const h0 = calStartHour(data), h1 = calEndHour(data);
+  const days = data.days || [];
+  const head = '<div class="wk-head"><span></span>' + days.map(d => {
+    const dt = new Date(d.date + 'T00:00:00');
+    return '<span class="wk-d' + (d.date === today ? ' today' : '') + '"><small>' + dt.toLocaleDateString('fr-FR', {weekday: 'short'}) +
+      '</small><b>' + dt.getDate() + '</b></span>';
+  }).join('') + '</div>';
+  // Above the hours: meetings with no time, and replies.
+  const allday = days.map(d => calEntries(data, d.date).filter(e => e.h === null));
+  const alldayRow = allday.some(x => x.length) ? '<div class="wk-all"><span class="wk-lbl">All day</span>' + allday.map(list =>
+    '<div class="wk-allcell">' + list.map(e => '<button type="button" class="chip ' + e.kind + '" onclick="' + calEntryClick(e) + '">' +
+      escHtml(e.label) + '</button>').join('') + '</div>').join('') + '</div>' : '';
+  let hours = '';
+  const hourName = h => { const d = new Date(); d.setHours(h, 0, 0, 0); return d.toLocaleTimeString('fr-FR', {hour: 'numeric'}); };
+  for (let h = h0; h < h1; h++) hours += '<div class="wk-hr" style="top:' + (h - h0) * CAL_HOUR + 'px"><span>' + hourName(h) + '</span></div>';
+  const now = new Date();
+  const nowH = now.getHours() + now.getMinutes() / 60;
+  const cols = days.map(d => {
+    const list = calEntries(data, d.date).filter(e => e.h !== null);
+    // Mail in the same hour shares the slot side by side.
+    const byHour = {};
+    list.forEach(e => { const k = Math.floor(e.h); (byHour[k] = byHour[k] || []).push(e); });
+    const blocks = list.map(e => {
+      const same = byHour[Math.floor(e.h)], i = same.indexOf(e), n = same.length;
+      const top = (e.h - h0) * CAL_HOUR + 1, height = e.kind === 'meet' ? Math.max(22, CAL_HOUR / 2) : CAL_HOUR - 3;
+      return '<button type="button" class="ev ' + e.kind + '" style="top:' + top + 'px;height:' + height + 'px;left:calc(' + (100 * i / n) +
+        '% + 2px);width:calc(' + (100 / n) + '% - 4px)" onclick="' + calEntryClick(e) + '" title="' + escHtml(calWhen(e.h) + ', ' + e.label + ', ' + e.sub) + '">' +
+        '<b>' + escHtml(e.label) + '</b><span>' + escHtml(e.kind === 'meet' ? calWhen(e.h) : e.sub) + '</span></button>';
+    }).join('');
+    const line = d.date === isoDay(now) && nowH >= h0 && nowH < h1
+      ? '<i class="nowline" style="top:' + Math.round((nowH - h0) * CAL_HOUR) + 'px" aria-hidden="true"></i>' : '';
+    return '<div class="wk-col' + (d.date === isoDay(now) ? ' today' : d.date < isoDay(now) ? ' past' : '') + '">' + blocks + line + '</div>';
+  }).join('');
+  return '<div class="wk">' + head + alldayRow + '<div class="calgrid-scroll"><div class="wk-body" style="height:' + (h1 - h0) * CAL_HOUR + 'px">' +
+    '<div class="wk-hours">' + hours + '</div>' + cols + '</div></div></div>';
+}
+
+function calMonthHtml(data) {
+  const today = isoDay(calToday());
+  const names = [];
+  const mon = calMonday(calToday());
+  for (let i = 0; i < 7; i++) { const d = new Date(mon); d.setDate(d.getDate() + i); names.push(d.toLocaleDateString('fr-FR', {weekday: 'short'})); }
+  const cells = (data.days || []).map(d => {
+    const list = calEntries(data, d.date);
+    const show = list.slice(0, 2), more = list.length - show.length;
+    const dt = new Date(d.date + 'T00:00:00');
+    const out = !calInMonth(d.date);
+    const label = dt.toLocaleDateString('fr-FR', {weekday: 'long', month: 'long', day: 'numeric'}) +
+      (list.length ? ', ' + list.map(e => e.label + ' ' + e.sub.toLowerCase()).join(', ') : ', nothing');
+    return '<button type="button" class="mcell' + (out ? ' out' : '') + (d.date === today ? ' today' : '') + (d.date === _calDay ? ' sel' : '') +
+      '" data-day="' + d.date + '" aria-label="' + escHtml(label) + '" onclick="calOpenDay(\'' + d.date + '\')"><span class="mnum">' + dt.getDate() + '</span>' +
+      show.map(e => '<span class="chip ' + e.kind + '">' + escHtml(e.label) + '</span>').join('') +
+      (more > 0 ? '<span class="more">+' + more + ' more</span>' : '') + '</button>';
+  }).join('');
+  return '<div class="month"><div class="m-names" aria-hidden="true">' + names.map(n => '<span>' + escHtml(n) + '</span>').join('') + '</div>' +
+    '<div class="m-grid">' + cells + '</div></div>';
+}
+
+function calDayHtml(data, iso) {
+  if (!iso) return '<p class="cal-hint">Pick a day to see what is on it.</p>';
+  const list = calEntries(data, iso);
+  const dt = new Date(iso + 'T00:00:00');
+  return '<div class="cal-dayhead">' + escHtml(dt.toLocaleDateString('fr-FR', {weekday: 'long', month: 'long', day: 'numeric'})) + '</div>' +
+    '<div class="w">' + (list.map(calRow).join('') || '<div class="row"><div class="grow"><p class="s">Nothing ' +
+      (iso < isoDay(calToday()) ? 'went out' : 'is scheduled') + ' this day.</p></div></div>') + '</div>';
+}
+function calRow(e) {
+  const link = e.person ? personLink(e.person, escHtml(e.label))
+    : '<a class="rowmain" href="#' + (e.kind === 'reply' ? 'conversations' : 'outbox') + '" onclick="' + calEntryClick(e) + ';return false">' + escHtml(e.label) + '</a>';
+  return '<div class="row rowlink"><i class="ckey ' + e.kind + '" aria-hidden="true"></i><div class="grow"><p class="t">' + link + '</p>' +
+    '<p class="s">' + escHtml(e.sub) + '</p></div><span class="time">' + (calWhen(e.h) || (e.kind === 'meet' ? 'No time given' : '')) + '</span>' +
+    icon('chevron', 'chev') + '</div>';
+}
+
+// Narrow: one list, a day at a time, today always there.
+function calAgendaHtml(data) {
+  const today = isoDay(calToday());
+  const days = (data.days || []).filter(d => _calView === 'week' || calInMonth(d.date));
+  const blocks = days.map(d => {
+    const list = calEntries(data, d.date);
+    if (!list.length && d.date !== today) return '';
+    const dt = new Date(d.date + 'T00:00:00');
+    return '<div class="ag-day' + (d.date === today ? ' today' : '') + '"><div class="cal-dayhead">' +
+      escHtml(dt.toLocaleDateString('fr-FR', {weekday: 'short', month: 'short', day: 'numeric'})) + (d.date === today ? ' <span class="tag info">Today</span>' : '') +
+      '</div><div class="w">' + (list.map(calRow).join('') || '<div class="row"><div class="grow"><p class="s">Nothing today.</p></div></div>') + '</div></div>';
+  }).join('');
+  return '<div class="agenda">' + (blocks || '<p class="cal-hint">Nothing ' + (_calView === 'week' ? 'this week' : 'this month') + '.</p>') + '</div>';
+}
+
+function calMeetingsHtml(data) {
+  const meetings = data.meetings || [];
+  const rows = meetings.length
+    ? meetings.map(m => '<div class="row rowlink"><span class="who" aria-hidden="true">' + initials(m.first_name, m.last_name) + '</span>' +
+        '<div class="grow"><p class="t">' + personLink(m.id, escHtml(meetName(m))) + '</p>' +
+        '<p class="s">' + escHtml([m.title, m.company].filter(Boolean).join(', ')) + '</p></div>' +
+        '<span class="time">' + (m.starts_at ? escHtml(formatDate(m.starts_at)) : 'Booked ' + relTime(m.updated_at)) + '</span>' +
+        '<span class="tag good">' + (m.starts_at ? 'Meeting' : 'No time given') + '</span>' + icon('chevron', 'chev') + '</div>').join('')
+    : '<div class="row"><div class="grow"><p class="t">No meetings booked yet</p>' +
+      '<p class="s">When someone books, mark it on their page in People, or let your agent record it. Their follow-ups stop.</p></div></div>';
+  const link = safeHref(data.booking_url);
+  const booking = '<div class="row"><div class="grow"><p class="t">Your booking link</p><p class="s">' +
+    (link ? '<a href="' + link + '" target="_blank" rel="noopener noreferrer">' + escHtml(data.booking_url) + '</a>. Replies to interested people offer it.'
+          : 'None yet. With one, replies to interested people offer it.') + '</p></div>' +
+    fixBtn(link ? 'Change' : 'Add a booking link', 'company', 'co-o-booking', link ? 'btn-secondary' : 'btn-primary') + '</div>';
+  return '<div class="secs one" style="margin-top:24px"><section class="sec"><h2>Meetings booked <span class="h-right">' + meetings.length + '</span></h2><div class="w">' + rows +
+    '<p class="w-f">A booking stops that person\'s follow-ups. The meeting itself lives on your own calendar.</p></div></section>' +
+    '<section class="sec"><h2>Booking</h2><div class="w">' + booking + '</div></section></div>';
+}
+
+// ── Numbers: what the work brought in ──
+
+// ── Numbers: one range and one filter for the whole page ──
+
+const NUM_SERIES = [['found', 'People found'], ['sent', 'Emails sent'], ['replies', 'Replies'], ['meetings', 'Meetings']];
+let _numbers = null, _numSeq = 0;
+let _numCampaign = (() => { try { return sessionStorage.getItem('sb-num-campaign') || ''; } catch { return ''; } })();
+let _numShown = new Set(['sent', 'replies']);
+let _numBreak = 'campaign';
+let _numSort = {by: 'sent', dir: -1};
+
+function setNumCampaign(v) {
+  _numCampaign = v;
+  try { sessionStorage.setItem('sb-num-campaign', v); } catch { /* fine */ }
+  loadNumbers();
+}
+function toggleNumSeries(key) {
+  if (_numShown.has(key)) _numShown.delete(key); else _numShown.add(key);
+  if (!_numbers) return;
+  const box = document.getElementById('num-series');
+  if (box) box.innerHTML = numSeriesButtons();
+  _charts['num-chart'] = numChartSpec(_numbers);
+  const el = document.getElementById('num-chart');
+  if (el) drawChart(el, _charts['num-chart']);
+}
+function setNumBreak(v) { _numBreak = v; _numSort = {by: 'sent', dir: -1}; paintNumBreak(); }
+function sortNum(by) {
+  _numSort = {by, dir: _numSort.by === by ? -_numSort.dir : (by === 'name' ? 1 : -1)};
+  paintNumBreak();
+}
+
+async function loadNumbers() {
+  const el = document.getElementById('numbers-body');
+  if (!el) return;
+  const seq = ++_numSeq;
+  el.classList.add('refetch');
+  const d = await api('/api/numbers?days=' + _rangeDays + tzParam() + (_numCampaign ? '&campaign=' + encodeURIComponent(_numCampaign) : ''));
+  if (seq !== _numSeq) return;   // a newer range or filter is on its way
+  el.classList.remove('refetch');
+  if (currentTab !== 'numbers') return;
+  if (!d) { el.innerHTML = offlineState(); return; }
+  if (d.error) { el.innerHTML = emptyState(icon('alert'), 'Couldn\'t read the numbers', escHtml(d.error)); return; }
+  if (_numCampaign && !(d.campaigns || []).some(c => c.id === _numCampaign)) { setNumCampaign(''); return; }
+  _numbers = d;
+  const sent = d.series.sent.total, replies = d.series.replies.total;
+  const rate = sent ? Math.round(1000 * replies / sent) / 10 : 0;
+  const camp = _numCampaign ? ((d.campaigns || []).find(c => c.id === _numCampaign) || {}).name : '';
+  setAnswer('numbers', sent ? toneBadge('info', rate + '% reply rate') : toneBadge('', 'Nothing sent yet'),
+    (sent ? plural(replies, 'reply', 'replies') + ' from ' + plural(sent, 'email', 'emails') + ' in ' + rangeWords(d.range) + '.'
+          : 'Nothing went out in ' + rangeWords(d.range) + ', so there is nothing to measure yet.') +
+    (camp ? ' Only ' + escHtml(camp) + '.' : ''), 'Numbers');
+  const keep = window.scrollY;
+  el.innerHTML = numbersHtml(d);
+  mountCharts(el);
+  paintNumBreak();
+  if (Math.abs(window.scrollY - keep) > 1) window.scrollTo(0, keep);
+}
+
+function numChartSpec(d) {
+  return {title: 'Over time', labels: d.days, range: d.range, height: 260,
+          series: NUM_SERIES.map(([k, label]) => ({key: k, label, slot: SERIES_SLOT[k], values: d.series[k].values, hidden: !_numShown.has(k)}))};
+}
+function numSeriesButtons() {
+  return NUM_SERIES.map(([k, label]) => '<button type="button" class="sbtn' + (_numShown.has(k) ? ' on' : '') + '" aria-pressed="' + _numShown.has(k) +
+    '" onclick="toggleNumSeries(\'' + k + '\')"><i class="key s' + SERIES_SLOT[k] + '"></i>' + label + '</button>').join('');
+}
+
+function numbersHtml(d) {
+  const camps = d.campaigns || [];
+  const controls = '<div class="numbar">' + rangeTabs('loadNumbers') +
+    (camps.length ? '<label class="qselect"><span class="sr-only">Campaign</span><select onchange="setNumCampaign(this.value)">' +
+      '<option value="">All campaigns</option>' + camps.map(c => '<option value="' + escHtml(c.id) + '"' + (c.id === _numCampaign ? ' selected' : '') + '>' +
+      escHtml(c.name) + '</option>').join('') + '</select></label>' : '') + '</div>';
+  const tile = ([k, label]) => {
+    const s = d.series[k];
+    return '<a class="stat link" href="#stat/' + k + '" onclick="openStat(\'' + k + '\');return false"><span class="stat-l">' + label + icon('chevron', 'chev') + '</span>' +
+      '<div class="stat-main"><b class="v' + (s.total ? '' : ' zero') + '">' + num(s.total) + '</b>' + numSpark(s.values, k) + '</div>' +
+      changeHtml(s.total, d.has_previous ? s.previous : null, d.range) + '</a>';
+  };
+  const f = d.funnel || [];
+  const first = (f[0] && f[0].n) || 0;
+  const funnel = first ? '<ol class="funnel">' + f.map((st, i) => {
+    const prev = i ? f[i - 1].n : 0;
+    const conv = i ? (prev ? Math.round(100 * st.n / prev) : 0) : null;
+    return '<li class="fstep"><div class="fhead"><span class="fl">' + escHtml(st.label) + '</span><b>' + num(st.n) + '</b>' +
+      (conv === null ? '<span class="fc">everyone found</span>' : '<span class="fc">' + conv + '% of ' + escHtml(f[i - 1].label.toLowerCase()) + '</span>') + '</div>' +
+      '<div class="fbar" role="img" aria-label="' + escHtml(st.label + ': ' + st.n + (conv === null ? '' : ', ' + conv + '% of the step before')) + '">' +
+      '<i style="width:' + Math.max(st.n ? 1.5 : 0, 100 * st.n / first).toFixed(2) + '%"></i></div></li>';
+  }).join('') + '</ol>'
+    : '<p class="cal-hint">Nobody was found in ' + rangeWords(d.range) + (_numCampaign ? ' for this campaign' : '') + ', so there is no funnel yet.</p>';
+  return controls +
+    '<div class="stats">' + NUM_SERIES.map(tile).join('') + '</div>' +
+    '<div class="secs one">' +
+      '<section class="sec"><h2>Over time <span class="h-right series-btns" id="num-series" role="group" aria-label="Series">' + numSeriesButtons() + '</span></h2>' +
+        '<div class="chart-pad">' + chartHtml('num-chart', numChartSpec(d)) + '</div></section>' +
+      '<section class="sec"><h2>From found to meeting <span class="h-right">The people found in ' + rangeWords(d.range) + '</span></h2>' +
+        '<div class="pad">' + funnel + '</div></section>' +
+      '<section class="sec"><h2>Breakdown <span class="h-right"><span class="seg" role="group" aria-label="Break down by">' +
+        [['campaign', 'By campaign'], ['inbox', 'By inbox']].map(v => '<button type="button" data-break="' + v[0] + '" class="' + (v[0] === _numBreak ? 'on' : '') +
+        '" aria-pressed="' + (v[0] === _numBreak) + '" onclick="setNumBreak(\'' + v[0] + '\')">' + v[1] + '</button>').join('') +
+        '</span></span></h2><div id="num-break"></div></section>' +
+    '</div>' +
+    '<p class="ask">Ask your coding agent: <b>"Which Sellbird campaign has the best reply rate, and why?"</b></p>';
+}
+function numSpark(values, k) {
+  const v = (values || []).slice(-30);
+  if (v.length < 2) return '';
+  const max = Math.max(1, ...v);
+  const pts = v.map((n, i) => (2 + i * 60 / (v.length - 1)).toFixed(1) + ',' + (20 - 17 * n / max).toFixed(1));
+  const last = pts[pts.length - 1].split(',');
+  return '<svg class="sparkline" viewBox="0 0 64 22" aria-hidden="true"><polyline points="' + pts.join(' ') +
+    '" fill="none" stroke="var(--s' + SERIES_SLOT[k] + ')" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>' +
+    '<circle cx="' + last[0] + '" cy="' + last[1] + '" r="2.2" fill="var(--s' + SERIES_SLOT[k] + ')"/></svg>';
+}
+
+function paintNumBreak() {
+  const el = document.getElementById('num-break');
+  if (!el || !_numbers) return;
+  document.querySelectorAll('[data-break]').forEach(b => { const on = b.dataset.break === _numBreak; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  const camp = _numBreak === 'campaign';
+  const rows = (camp ? _numbers.by_campaign : _numbers.by_inbox) || [];
+  if (!rows.length) {
+    el.innerHTML = '<div class="w"><div class="row"><div class="grow"><p class="t">' + (camp ? 'No campaigns yet' : 'No inboxes yet') + '</p>' +
+      '<p class="s">' + (camp ? 'A campaign shows here once Sellbird writes one.' : 'Add an inbox and what it sends shows here.') + '</p></div>' +
+      (camp ? '' : fixBtn('Open Inboxes', 'inboxes', '', 'btn-secondary')) + '</div></div>';
+    return;
+  }
+  const rate = r => r.sent ? r.replies / r.sent : -1;
+  const cols = [['name', camp ? 'Campaign' : 'Inbox', false]].concat(camp ? [['people', 'People', true]] : [])
+    .concat([['sent', 'Sent', true], ['replies', 'Replies', true], ['rate', 'Reply rate', true]]);
+  const val = (r, k) => k === 'rate' ? rate(r) : k === 'name' ? String(r.name || '').toLowerCase() : Number(r[k] || 0);
+  const sorted = rows.slice().sort((a, b) => {
+    const x = val(a, _numSort.by), y = val(b, _numSort.by);
+    return (x < y ? -1 : x > y ? 1 : 0) * _numSort.dir;
+  });
+  const head = cols.map(c => {
+    const on = _numSort.by === c[0];
+    return '<th class="' + (c[2] ? 'num' : '') + '" aria-sort="' + (on ? (_numSort.dir > 0 ? 'ascending' : 'descending') : 'none') + '">' +
+      '<button type="button" class="sortbtn" onclick="sortNum(\'' + c[0] + '\')">' + c[1] +
+      '<span class="sortmark" aria-hidden="true">' + (on ? (_numSort.dir > 0 ? '&uarr;' : '&darr;') : '') + '</span></button></th>';
+  }).join('');
+  el.innerHTML = '<div class="table-scroll flat"><table class="nowrap"><thead><tr>' + head + '</tr></thead><tbody>' + sorted.map(r =>
+    '<tr' + (camp ? ' class="rowlink"' : '') + '><td>' + (camp ? '<a class="rowmain" href="#numbers" onclick="setNumCampaign(' + jsq(r.id) + ');return false">' + escHtml(r.name) + '</a>' : escHtml(r.name)) + '</td>' +
+    (camp ? '<td class="num">' + num(r.people) + '</td>' : '') +
+    '<td class="num">' + num(r.sent) + '</td><td class="num">' + num(r.replies) + '</td>' +
+    '<td class="num">' + (r.sent ? (Math.round(1000 * r.replies / r.sent) / 10) + '%' : '<span class="muted">none sent</span>') + '</td></tr>').join('') +
+    '</tbody></table></div>' +
+    '<p class="w-f">' + (camp ? 'Sent and replies in ' + rangeWords(_numbers.range) + '. Open a campaign to see only its numbers.' : 'Sent and replies in ' + rangeWords(_numbers.range) + ', by the inbox that sent them.') + '</p>';
+}
+
+// ── Set up: everything built and connected, one row each ──
+
+// ── Everything Sellbird does: every part of the suite with its state ──
+
+let _suite = null;
+const SUITE_BUTTON = {on: 'Open', set: 'Set up', off: 'Turn on'};
+
+async function loadSuite() {
+  const el = document.getElementById('suite-body');
+  if (!el) return;
+  const d = await api('/api/suite');
+  if (!d) { el.innerHTML = offlineState(); return; }
+  if (d.error) { el.innerHTML = emptyState(icon('alert'), 'Couldn\'t read the suite', escHtml(d.error)); return; }
+  _suite = d;
+  const pct = d.total ? Math.round(100 * d.on / d.total) : 0;
+  const tone = {on: 'good', set: 'wait', off: '', hosted: ''};
+  el.innerHTML = '<div class="tally"><b>' + d.on + ' of ' + d.total + ' on</b>' +
+      '<div class="bar" aria-hidden="true"><span style="width:' + pct + '%;background:var(--accent)"></span></div></div>' +
+    '<div class="suite">' + d.groups.map(g =>
+      '<section class="suite-g"><h2>' + escHtml(g.name) + '</h2><div class="suite-cards">' + g.parts.map(f =>
+        '<div class="sc"><div class="sc-top"><b>' + escHtml(f.name) + '</b><span class="tag ' + tone[f.state] + '">' +
+          escHtml(f.label) + '</span></div><p>' + escHtml(f.what) + '</p>' +
+          (f.detail ? '<p class="sc-detail">' + escHtml(f.detail) + '</p>' : '') +
+          (f.screen ? '<div class="sc-acts"><button type="button" class="btn btn-sm ' + (f.state === 'set' ? 'btn-primary' : 'btn-secondary') +
+            '" onclick="goTab(' + jsq(f.screen) + ')">' + SUITE_BUTTON[f.state] + '</button>' +
+            (f.state !== 'on' ? '<span class="sc-hint">or ask your agent</span>' : '') + '</div>' : '') +
+        '</div>').join('') + '</div></section>').join('') + '</div>' +
+    '<p class="ask">Phone line and hosted forms need an address the internet can reach, so they are coming with hosted Sellbird, not this app. ' +
+    'Ask your agent: <b>"What is left to switch on in Sellbird?"</b></p>';
+}
+
+async function loadTodaySuite() {
+  const sec = document.getElementById('today-suite-sec');
+  const el = document.getElementById('today-suite');
+  if (!sec || !el) return;
+  const d = await api('/api/suite');
+  if (!d || d.error || !d.total) { sec.hidden = true; return; }
+  _suite = d;
+  const waiting = d.groups.flatMap(g => g.parts).filter(f => f.state === 'set').map(f => f.name);
+  sec.hidden = false;
+  el.innerHTML = linkRow('suite', '<span class="who" aria-hidden="true">' + icon('sparkle') + '</span><div class="grow">' +
+    '<p class="t">' + d.on + ' of ' + d.total + ' parts on</p><p class="s">' +
+    (waiting.length ? escHtml(waiting.slice(0, 3).join(', ')) + (waiting.length > 3 ? ' and more' : '') + ' waiting to be set up'
+      : 'Everything you can run here is set up') + '</p></div>', 'See everything Sellbird does');
+}
+
+async function loadSetup() {
+  const el = document.getElementById('setup-body');
+  if (!el) return;
+  const [today, engine, mode, setup, suite] = await Promise.all([
+    api('/api/today'), api('/api/sellbird/status'), api('/api/sending-mode'), api('/api/setup-status'), api('/api/suite'),
+  ]);
+  _suite = suite;
+  if (!today && !engine) { el.innerHTML = offlineState(); return; }
+  if (today && !today.error) { applyCounts(today); _todayStats = today.stats || {}; }
+  el.innerHTML = setupHtml(_todayStats, engine, mode, setup);
+  applyTheme(currentTheme());
+  watchSetupIndex();
+  if (!_report) await loadAgentReport();
+  const left = setup && setup.checks ? setup.checks.filter(c => c.required && !c.done).length : 0;
+  const chip = _report ? _report.chip : '';
+  setAnswer('setup', left ? toneBadge('warn', left + (left === 1 ? ' étape à configurer' : ' étapes à configurer'))
+      : toneBadge(chip === 'working' || chip === 'connected' ? 'good' : '', chip === 'working' || chip === 'connected' ? 'Connecté à ' + agentName() : 'Prêt'),
+    'Sellbird travaille avec ' + agentWho() + '. ' + (left ? left + (left === 1 ? ' étape reste' : ' étapes restent') + ' avant de pouvoir envoyer.'
+      : 'Vous trouverez ci-dessous ses fonctions et leur état.'), 'Configuration');
+}
+
+// Set up, in groups: get started, sending, finding people, inbound, your
+// agent, account, and everything Sellbird does. Wide: an index on the left.
+const SETUP_GROUPS = [
+  ['su-start', 'Get started'], ['su-sending', 'Sending'], ['su-finding', 'Finding people'], ['su-inbound', 'Inbound'],
+  ['su-agent', 'Your agent'], ['su-account', 'Account'], ['su-suite', 'Everything Sellbird does'],
+];
+function setupJump(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+  const h = el.querySelector('h2');
+  if (h) { h.setAttribute('tabindex', '-1'); h.focus({preventScroll: true}); }
+}
+let _setupIO = null;
+function watchSetupIndex() {
+  if (_setupIO) _setupIO.disconnect();
+  if (typeof IntersectionObserver === 'undefined') return;
+  const links = {};
+  document.querySelectorAll('.su-index a').forEach(a => { links[a.dataset.for] = a; });
+  _setupIO = new IntersectionObserver(entries => {
+    entries.forEach(e => {
+      if (!e.isIntersecting) return;
+      Object.values(links).forEach(a => a.removeAttribute('aria-current'));
+      if (links[e.target.id]) links[e.target.id].setAttribute('aria-current', 'true');
+    });
+  }, {rootMargin: '-20% 0px -70% 0px'});
+  SETUP_GROUPS.forEach(([id]) => { const el = document.getElementById(id); if (el) _setupIO.observe(el); });
+}
+
+function setupHtml(st, engine, mode, setup) {
+  st = st || {};
+  const row = (to, title, sub, tag, tone) => '<div class="row rowlink">' +
+    '<span class="who" aria-hidden="true">' + icon(SETUP_ICONS[to] || 'settings') + '</span>' +
+    '<div class="grow"><p class="t"><a class="rowmain" href="#' + to + '" onclick="goTab(' + jsq(to) + ');return false">' + title + '</a></p><p class="s">' + sub + '</p></div>' +
+    (tag ? '<span class="tag ' + (tone || '') + '">' + tag + '</span>' : '') + icon('chevron', 'chev') + '</div>';
+  const steps = setupSteps(setup) || [];
+  const left = steps.filter(c => c.required && !c.done).length;
+  const auto = mode && mode.mode === 'autopilot';
+  const running = !!(engine && engine.running);
+  const suite = _suite && !_suite.error ? _suite : null;
+  const sig = steps.find(c => c.id === 'signals');
+  const sec = (id, title, inner, hint) => '<section class="sec" id="' + id + '"><h2>' + title + (hint ? ' <span class="h-right">' + hint + '</span>' : '') + '</h2>' + inner + '</section>';
+  const rail = setupRailHtml(setup, true);
+  const doneSteps = steps.filter(c => c.done).length;
+  const index = '<nav class="su-index" aria-label="Set up sections"><ol>' + SETUP_GROUPS.map(([id, name]) =>
+    '<li><a href="#setup" data-for="' + id + '" onclick="setupJump(\'' + id + '\');return false">' + escHtml(name) + '</a></li>').join('') + '</ol></nav>';
+  return '<div class="su">' + index + '<div class="secs one su-main">' +
+    sec('su-start', 'Get started', rail || '<p class="cal-hint">Couldn\'t read the setup steps.</p>', steps.length ? doneSteps + ' of ' + steps.length + ' done' : '') +
+    sec('su-sending', 'Sending', '<div class="w">' +
+      row('inboxes', 'Inboxes', 'The addresses Sellbird sends from, and how much each has sent today', '', '') +
+      row('records', 'Domains and email records', 'SPF, DKIM, DMARC and MX on each domain you send from, and what to fix', '', '') +
+      row('settings', 'Sending mode and keys', 'Approval or autopilot, your email provider, and the keys for checking addresses',
+          left ? left + ' to finish' : mode ? (auto ? 'Autopilot' : 'Approval') : '', left || auto ? 'wait' : 'good') +
+      row('limits', 'Limits and rules', 'The stop button, daily limits, quiet hours, and anything that sends without you', '', '') +
+      row('neveremail', 'Opt-outs and bounces', 'Everyone Sellbird will never email again, and why', '', '') + '</div>') +
+    sec('su-finding', 'Finding people', '<div class="w">' +
+      row('company', 'Your company', 'What you sell, who you sell to, the offer every first email ends with, your address', '', '') +
+      row('signals', 'Signals', 'Your agent suggests what marks a good prospect; you confirm which ones count',
+          sig ? (sig.confirmed ? sig.confirmed + ' on' : sig.proposed ? sig.proposed + ' to confirm' : 'None yet') : '',
+          sig && sig.confirmed ? 'good' : sig && sig.proposed ? 'wait' : '') +
+      row('discover', 'Find businesses', 'Where Sellbird looks for companies, what each source costs, and a search you run', '', '') + '</div>') +
+    sec('su-inbound', 'Inbound', '<div class="w">' +
+      row('leads', 'Leads from your forms', 'Send your form\'s emails to an inbox Sellbird reads; each one becomes a lead', '', '') +
+      row('mentionsetup', 'Brand mentions', 'What Sellbird watches for, and where it looks', '', '') +
+      row('texting', 'Texting and consent', 'Your own Twilio number, who said yes to texts and calls, and who must never be contacted', '', '') + '</div>') +
+    sec('su-agent', 'Your agent', '<div class="w">' +
+      row('agent', 'Connect and permissions', 'Connecter ' + escHtml(agentName()) + ', gérer ses autorisations, consulter ses actions et le désactiver', '', '') + '</div>' +
+      '<div class="cant"><p class="cant-h">Ce que ' + escHtml(agentName()) + ' ne peut pas faire</p>' +
+      ['Approve or send an email, a reply or a text', 'Buy anything or start a paid search', 'Turn sending back on, or turn on autopilot',
+       'Let itself back in after you cut it off'].map(x => '<div>' + LOCK_SVG + '<span>' + x + '</span></div>').join('') +
+      '<p>Those stay your clicks, here.</p></div>') +
+    sec('su-account', 'Account', '<div class="w">' +
+      row('controls', 'Engine', 'Start and stop the loop that finds, writes and sends, and read its log',
+          engine ? (running ? 'Running' : 'Stopped') : '', running ? 'good' : '') +
+      row('events', 'Events and webhooks', 'Send every reply, new lead, booking and stage change to the tools you already use', '', '') +
+      row('activity', 'Activity', 'Every action Sellbird took, newest first', '', '') +
+      row('help', 'Help', 'How it works, where files live, and fixes for the usual problems', '', '') +
+      '<div class="row"><div class="grow"><p class="t">Appearance</p><p class="s">Match your computer, or pick light or dark</p></div>' +
+      '<div class="theme-switch" role="group" aria-label="Appearance">' +
+        [['auto', 'Match your computer', 'monitor'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']].map(t =>
+          '<button type="button" data-theme-opt="' + t[0] + '" onclick="setTheme(\'' + t[0] + '\')" title="' + t[1] +
+          '" aria-label="' + t[1] + '">' + icon(t[2]) + '</button>').join('') + '</div></div>' +
+      '<div class="row"><div class="grow"><a class="follow-link" href="https://x.com/sellbirdagent" target="_blank" rel="noopener" ' +
+        'title="News and updates on X">' + icon('x') + '<span>Follow @sellbirdagent for releases and the roadmap</span></a></div></div></div>') +
+    sec('su-suite', 'Everything Sellbird does', '<div class="w">' +
+      row('suite', suite ? suite.on + ' fonctions actives sur ' + suite.total : 'Toutes les fonctions',
+          'See every feature, what it does and what is left to switch on',
+          suite && suite.total > suite.on ? (suite.total - suite.on) + ' to go' : '', 'wait') + '</div>') +
+    '</div></div>' +
+    '<p class="ask">Your coding agent can do most of this for you. Ask it: <b>"Check my Sellbird setup and tell me what is left."</b></p>';
+}
+
+const SETUP_ICONS = {company: 'company', campaigns: 'campaigns', signals: 'signals', discover: 'discover', leads: 'inboxes', mentionsetup: 'message',
+                     inboxes: 'inboxes', settings: 'settings', controls: 'controls', activity: 'activity', help: 'help',
+                     events: 'arrow', suite: 'sparkle', texting: 'message', records: 'check', neveremail: 'flag',
+                     limits: 'alert', agent: 'sparkle'};
+
+// ── Leads: people who came to you ──
+
+const LEAD_VIA = {form_email: 'From a form email', agent: 'Added by your agent', cli: 'Added on the command line', you: 'Added by you'};
+const LEAD_SOURCE = {form: 'Form', call: 'Call', text: 'Text', mention: 'Mention', referral: 'Referral', other: 'Other'};
+
+function leadWho(l) {
+  return escHtml(l.name || [l.first_name, l.last_name].filter(Boolean).join(' ') || l.email || l.phone) || 'Nobody found';
+}
+
+// Where a lead's first answer stands: [words, tone].
+function leadAnswer(l) {
+  if (l.status === 'unreadable') return ['Read it yourself', 'wait'];
+  if (l.status === 'held') return ['Held', 'bad'];
+  if (l.status === 'dismissed') return ['Set aside', ''];
+  if (l.status === 'recorded') return ['Answer where they posted', ''];
+  switch (l.answer_status) {
+    case 'pending_review': return ['Answer waits for you', 'acc'];
+    case 'approved': case 'sending': return ['Answer approved', 'wait'];
+    case 'sent': return ['Answered', 'good'];
+    case 'rejected': return ['Answer rejected', ''];
+    case 'cancelled': return ['Answer cancelled', ''];
+  }
+  return l.email ? ['No answer yet', 'wait'] : ['No address', ''];
+}
+
+function leadRow(l) {
+  const a = leadAnswer(l);
+  const fields = Object.keys(l.fields || {}).filter(k => l.fields[k] && String(l.fields[k]) !== l.message)
+    .map(k => '<p class="s"><b>' + escHtml(k) + '</b> ' + escHtml(l.fields[k]) + '</p>').join('');
+  const open = l.status !== 'dismissed' && l.status !== 'held';
+  return '<div class="row lead-row' + (l.prospect_id ? ' rowlink' : '') + '"><span class="who" aria-hidden="true">' + icon(l.source === 'form' ? 'pen' : 'message') + '</span>' +
+    '<div class="grow"><p class="t">' + personLink(l.prospect_id, leadWho(l)) + ' <span class="tag ' + a[1] + '">' + a[0] + '</span></p>' +
+      '<p class="s">' + escHtml(LEAD_SOURCE[l.source] || 'Other') + (l.form_name ? ' · ' + escHtml(l.form_name) : '') +
+        ' · ' + (LEAD_VIA[l.via] || 'Added') + ' · ' + relTime(l.created_at) +
+        (l.email && l.name ? ' · ' + escHtml(l.email) : '') + (l.phone ? ' · ' + escHtml(l.phone) : '') + '</p>' +
+      (l.message ? '<div class="tb lead-words">' + escHtml(l.message) + '</div>' : '') +
+      (fields ? '<div class="lead-fields">' + fields + '</div>' : '') +
+      (l.note ? '<p class="s" style="color:var(--wait)">' + escHtml(l.note) + '</p>' : '') + '</div>' +
+    '<div class="row-acts">' +
+      (l.answer_status === 'pending_review' ? '<button class="btn btn-primary btn-sm" onclick="goTab(\'outbox\')">Review answer</button>' : '') +
+      (l.prospect_id ? '<button class="btn btn-secondary btn-sm" onclick="openPerson(' + jsq(l.prospect_id) + ')">Open person</button>' : '') +
+      (open && l.answer_status !== 'sent' ? '<button class="btn btn-ghost btn-sm" onclick="dismissLead(' + jsq(l.id) + ')">Set aside</button>' : '') +
+    '</div></div>';
+}
+
+async function loadLeads() {
+  const el = document.getElementById('leads-body');
+  if (!el) return;
+  const d = await api('/api/leads');
+  if (!d) { el.innerHTML = offlineState(); return; }
+  if (d.error) { el.innerHTML = emptyState(icon('alert'), 'Couldn\'t read your leads', escHtml(d.error)); return; }
+  navCount('nav-leads', d.needs_you || 0);
+  const leads = d.leads || [];
+  const waiting = l => (l.status === 'new' || l.status === 'unreadable' || l.status === 'answered') &&
+    l.answer_status !== 'sent' && l.answer_status !== 'rejected' && l.answer_status !== 'cancelled';
+  const open = leads.filter(waiting), rest = leads.filter(l => !waiting(l));
+  const drafted = open.filter(l => l.answer_status === 'pending_review').length;
+  setAnswer('leads', open.length ? toneBadge('warn', open.length + ' waiting') : toneBadge('good', 'All answered'),
+    open.length
+      ? plural(open.length, 'person is', 'people are') + ' waiting for an answer.' +
+        (drafted ? ' ' + agentWho() + ' drafted ' + plural(drafted, 'answer', 'answers') + '; each waits for your OK.' : '')
+      : 'Nobody is waiting for an answer. A form fill or a lead your agent adds shows up here.',
+    'Inbound');
+  const file = escHtml(d.config_file || 'sellbird.yaml');
+  const setup = inboundStepsHtml(d, file);
+  const ready = d.reads_inbox && !!d.last_form_lead;
+  const addForm = '<section class="sec" id="lead-add"><h2>Add a lead by hand</h2><div class="w pad">' +
+      '<div class="form-row"><div class="form-group"><label class="form-label" for="lead-email">Email</label>' +
+        '<input class="form-input" id="lead-email" type="email" autocomplete="off" placeholder="pat@example.com"></div>' +
+      '<div class="form-group"><label class="form-label" for="lead-name">Name</label>' +
+        '<input class="form-input" id="lead-name" autocomplete="off"></div>' +
+      '<div class="form-group"><label class="form-label" for="lead-phone">Phone</label>' +
+        '<input class="form-input" id="lead-phone" type="tel" autocomplete="off"></div></div>' +
+      '<div class="form-group"><label class="form-label" for="lead-message">What they said or asked</label>' +
+        '<textarea class="form-input" id="lead-message" rows="3"></textarea></div>' +
+      '<div class="form-row"><div class="form-group"><label class="form-label" for="lead-source">Where they came from</label>' +
+        '<select class="form-input" id="lead-source">' + Object.keys(LEAD_SOURCE).map(k => '<option value="' + k + '">' + LEAD_SOURCE[k] + '</option>').join('') + '</select></div>' +
+      '<button class="btn btn-primary btn-sm" onclick="addLead()">Add lead</button></div>' +
+      '<p class="form-hint">An email or a phone is enough. Adding a lead emails nobody: the first answer is drafted and waits in the Outbox.</p></div></section>';
+  const openSec = '<section class="sec"><h2>Open <span class="h-right">' + open.length + '</span></h2><div class="w">' +
+      (open.map(leadRow).join('') || '<div class="row"><div class="grow"><p class="t">No open leads</p>' +
+        '<p class="s">A form fill or a lead your agent adds shows up here, with the answer drafted for it.</p></div></div>') +
+      '<p class="w-f">What a lead typed is shown as they typed it. Sellbird never acts on it, and nothing is sent until you approve the answer.</p></div></section>';
+  const rules = '<p class="ask">' + (d.draft_answers ? 'Sellbird drafts a first answer to each lead, up to ' + (d.max_drafts_per_day || 0) + ' a day' : 'First answers are left to you or your agent') +
+      (d.answers_wait_for_approval ? ', and every one waits for you, even on autopilot.' : ', following your sending mode.') +
+      ' Sellbird hosts no forms and needs no public address.</p>';
+  el.innerHTML = '<div class="secs one">' + (ready ? openSec + setup : setup + openSec) + addForm +
+    (rest.length ? '<section class="sec"><h2>Earlier <span class="h-right">' + rest.length + '</span></h2><div class="w">' + rest.map(leadRow).join('') + '</div></section>' : '') +
+    '</div>' + rules;
+}
+
+// Inbound as steps a person can follow: an inbox Sellbird reads, your form's
+// emails sent to it, and a test that shows it worked.
+function inboundStepsHtml(d, file) {
+  const addr = d.inbox_address || '';
+  const senders = d.form_senders || [];
+  const s1 = !!(d.reads_inbox && addr), s2 = senders.length > 0 || !!d.last_form_lead, s3 = !!d.last_form_lead;
+  const next = !s1 ? 1 : !s2 ? 2 : !s3 ? 3 : 0;
+  const step = (n, done, title, body) => '<li class="rstep ' + (done ? 'done' : n === next ? 'next' : 'todo') + '">' +
+    '<span class="rdot" aria-hidden="true">' + (done ? CHECK_SVG : n) + '</span><div class="rbody"><p class="t">' + title +
+    '<span class="sr-only">' + (done ? ', done' : '') + '</span></p>' + body + '</div></li>';
+  const main = n => n === next ? 'btn-primary' : 'btn-secondary';
+  return '<section class="sec" id="inbound-setup"><h2>' + (next ? 'Set up leads from your website' : 'Leads from your website') +
+    ' <span class="h-right">' + [s1, s2, s3].filter(Boolean).length + ' of 3 done</span></h2><ol class="rail">' +
+    step(1, s1, 'Connect an inbox Sellbird reads',
+      s1 ? '<p class="s">Sellbird reads <b>' + escHtml(addr) + '</b> each cycle.</p>'
+        : '<p class="s">' + (d.reads_inbox ? 'Connect the mailbox your form\'s emails will go to.'
+            : 'Sellbird reads an inbox only with Gmail, Microsoft 365 or SMTP. On Instantly, add leads by hand or through your agent.') + '</p>' +
+          '<div class="step-acts">' + fixBtn('Connect an inbox', 'inboxes', '', main(1)) + '</div>') +
+    step(2, s2, 'Send your form\'s emails there',
+      '<p class="s">In your form tool\'s notification settings, send each submission to ' +
+        (addr ? '<b>' + escHtml(addr) + '</b>. <button type="button" class="linkq" onclick="copyText(' + jsq(addr) + ')">Copy the address</button> ' : 'that inbox. ') +
+        (d.known_form_tools ? 'Emails from ' + escHtml((d.known_senders || []).slice(0, 4).join(', ')) + ' and other common form tools are recognised on their own.' : '') + '</p>' +
+      '<div class="form-group senders"><label class="form-label" for="form-senders">The address your own site\'s form sends from <span class="hint">one per line, if it isn\'t one of those</span></label>' +
+        '<textarea class="form-input" id="form-senders" rows="2" placeholder="forms@example.com">' + escHtml(senders.join('\n')) + '</textarea></div>' +
+      '<div class="step-acts"><button type="button" class="btn btn-sm ' + main(2) + '" onclick="saveFormSenders()">Save</button></div>' +
+      '<p class="s muted">Or in ' + file + ': <code>inbound.form_senders</code></p>') +
+    step(3, s3, 'Send a test',
+      s3 ? '<p class="s">It worked: a lead' + (d.last_form_lead.form_name ? ' from ' + escHtml(d.last_form_lead.form_name) : '') + ' arrived ' + relTime(d.last_form_lead.at) + '.</p>'
+        : '<p class="s">Fill in your own form once. The lead shows up here within one cycle, with its first answer drafted.</p>' +
+          '<div class="step-acts"><button type="button" class="btn btn-sm ' + main(3) + '" onclick="loadLeads()">Check again</button>' +
+          '<button type="button" class="btn btn-sm btn-ghost" onclick="goFix(\'leads\', \'lead-email\')">Or add a lead by hand</button></div>') +
+    '</ol></section>';
+}
+
+async function saveFormSenders() {
+  const v = document.getElementById('form-senders').value;
+  const list = splitLines(v);
+  if (list.some(x => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x) && !/^[^@\s]+\.[^@\s]+$/.test(x))) {
+    showToast('Each line is an email address or a domain.', 'error'); return;
+  }
+  const r = await api('/api/company', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                       body: JSON.stringify({section: 'inbound', fields: {form_senders: list}})});
+  if (r && r.success) { showToast('Saved. Sellbird reads emails from ' + (list.length ? 'those senders' : 'known form tools') + ' as leads.', 'success'); loadLeads(); }
+  else showToast((r && r.message) || 'Couldn\'t save.', 'error');
+}
+
+async function copyText(text) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch { ok = false; }
+  showToast(ok ? 'Copied.' : text, ok ? 'success' : 'info');
+}
+
+async function addLead() {
+  const v = id => document.getElementById(id).value.trim();
+  const res = await api('/api/leads', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({email: v('lead-email'), name: v('lead-name'), phone: v('lead-phone'),
+                          message: v('lead-message'), source: v('lead-source')})});
+  if (res && res.success) showToast(res.message || 'Added.', 'success');
+  else showToast(failMsg(res, 'Could not add that lead.'), 'error');
+  if (res && res.success) loadLeads();
+}
+
+async function dismissLead(id) {
+  const res = await api('/api/leads/' + encodeURIComponent(id) + '/dismiss', {method: 'POST'});
+  if (res && res.success) showToast('Set aside. No answer will be sent.', 'success');
+  else showToast(failMsg(res, 'That did not work.'), 'error');
+  loadLeads();
+}
+
+// ── Mentions: what people wrote, and what you do with each ──
+
+const MENTION_SOURCE = {hackernews: 'Hacker News', news: 'News', reddit: 'Reddit', youtube: 'YouTube', web: 'Web'};
+const MENTION_KIND = {buyer: ['A buyer', 'acc'], complaint: ['A complaint', 'bad'], praise: ['Praise', 'good'],
+                      competitor: ['About a competitor', ''], other: ['Other', '']};
+const MENTION_HINT = {question: ['Looks like a question', 'acc'], complaint: ['Looks like a complaint', 'wait']};
+const MENTION_DONE = {replied: ['You replied', 'good'], lead: ['Now a lead', 'good'], noted: ['Noted', ''], skipped: ['Skipped', '']};
+const nWord = (v, one, many) => (Number(v) || 0) + ' ' + ((Number(v) || 0) === 1 ? one : many);
+let _mentions = null;
+let _mentionOpen = '';     // the mention whose reply or note box is open
+let _mentionBox = '';      // 'reply' or 'note'
+
+function mentionRow(m) {
+  const tag = m.status !== 'new' ? MENTION_DONE[m.status] : (own(MENTION_KIND, m.kind) || own(MENTION_HINT, m.hint));
+  const open = _mentionOpen === m.id;
+  const title = escHtml(m.title || (m.body || '').slice(0, 90) || m.url);
+  return '<div class="row lead-row"><span class="who" aria-hidden="true">' + icon('signals') + '</span>' +
+    '<div class="grow"><p class="t">' + title + (tag ? ' <span class="tag ' + tag[1] + '">' + tag[0] + '</span>' : '') + '</p>' +
+      '<p class="s">' + escHtml(MENTION_SOURCE[m.source] || m.source) + (m.author ? ' · ' + escHtml(m.author) : '') +
+        ' · watching "' + escHtml(m.term) + '" · found ' + relTime(m.found_at) + '</p>' +
+      (m.body ? '<div class="tb lead-words">' + escHtml(m.body.length > 420 ? m.body.slice(0, 420) + '...' : m.body) + '</div>' : '') +
+      (m.reply && !(open && _mentionBox === 'reply') ? '<p class="s mention-label">Draft reply, for you to post from your own account' +
+        (m.reply_by === 'agent' ? ' · written by your agent' : '') + '</p><div class="tb draft lead-words">' + escHtml(m.reply) + '</div>' : '') +
+      (m.note && !(open && _mentionBox === 'note') ? '<p class="s"><b>Note</b> ' + escHtml(m.note) + '</p>' : '') +
+      (open ? '<div class="form-group mention-edit"><label class="form-label" for="mention-text">' +
+          (_mentionBox === 'reply' ? 'Your reply. Sellbird does not post it: copy it and post it yourself.' : 'A note for yourself') + '</label>' +
+        '<textarea class="form-input" id="mention-text" rows="4">' + escHtml(_mentionBox === 'reply' ? m.reply : m.note) + '</textarea></div>' : '') +
+    '</div>' +
+    '<div class="row-acts">' + (open
+      ? '<button class="btn btn-primary btn-sm" onclick="saveMention(' + jsq(m.id) + ')">Save</button>' +
+        '<button class="btn btn-ghost btn-sm" onclick="_mentionOpen=\'\';renderMentions()">Cancel</button>'
+      : (m.reply ? '<button class="btn btn-primary btn-sm" onclick="copyMentionReply(' + jsq(m.id) + ')">Copy reply</button>' : '') +
+        '<a class="btn btn-secondary btn-sm" href="' + safeHref(m.url) + '" target="_blank" rel="noopener noreferrer">Open the post</a>' +
+        '<button class="btn btn-secondary btn-sm" onclick="editMention(' + jsq(m.id) + ',\'reply\')">' + (m.reply ? 'Edit reply' : 'Write a reply') + '</button>' +
+        (m.prospect_id ? '<button class="btn btn-secondary btn-sm" onclick="openPerson(' + jsq(m.prospect_id) + ')">Open person</button>'
+          : (m.source !== 'news' && m.source !== 'web' && m.author ? '<button class="btn btn-secondary btn-sm" onclick="mentionLead(' + jsq(m.id) + ')">Make a lead</button>' : '')) +
+        '<button class="btn btn-ghost btn-sm" onclick="editMention(' + jsq(m.id) + ',\'note\')">Note</button>' +
+        (m.status === 'new'
+          ? (m.reply ? '<button class="btn btn-ghost btn-sm" onclick="mentionStatus(' + jsq(m.id) + ',\'replied\')">I replied</button>' : '') +
+            '<button class="btn btn-ghost btn-sm" onclick="mentionStatus(' + jsq(m.id) + ',\'skipped\')">Skip</button>'
+          : '<button class="btn btn-ghost btn-sm" onclick="mentionStatus(' + jsq(m.id) + ',\'new\')">Bring back</button>')) +
+    '</div></div>';
+}
+
+function renderMentions() {
+  const el = document.getElementById('mentions-body');
+  const d = _mentions;
+  if (!el || !d) return;
+  const all = d.mentions || [];
+  const fresh = all.filter(m => m.status === 'new'), rest = all.filter(m => m.status !== 'new');
+  const watching = (d.watches || []).filter(w => w.active).length;
+  const empty = !watching
+    ? ['Nothing is being watched yet', 'Add your own name first. <button class="btn btn-secondary btn-sm" onclick="goTab(\'mentionsetup\')">Set up brand mentions</button>']
+    : ['Nothing new', d.last_check ? 'Last checked ' + relTime(d.last_check) + '. Sellbird looks again every ' + d.check_every_hours + ' hours while it runs.'
+        : 'Sellbird has not checked yet. It checks while it runs, or press Check now under What is watched.'];
+  el.innerHTML = '<div class="secs">' +
+    '<section class="sec"><h2>New</h2><div class="w">' +
+      (fresh.map(mentionRow).join('') || '<div class="row"><div class="grow"><p class="t">' + empty[0] + '</p><p class="s">' + empty[1] + '</p></div></div>') +
+      '<p class="w-f">Sellbird never posts for you. A reply is a draft: copy it and post it from your own account. What people wrote is shown as written and never acted on.</p></div></section>' +
+    (rest.length ? '<section class="sec"><h2>Dealt with</h2><div class="w">' + rest.slice(0, 50).map(mentionRow).join('') + '</div></section>' : '') +
+    '</div>' +
+    '<p class="ask">Your coding agent can sort these and draft the replies. Ask it: <b>"Go through my new mentions and draft replies for the buyers."</b></p>';
+}
+
+async function loadMentions() {
+  const el = document.getElementById('mentions-body');
+  if (!el) return;
+  const d = await api('/api/mentions');
+  if (!d) { el.innerHTML = offlineState(); return; }
+  if (d.error) { el.innerHTML = emptyState(icon('alert'), 'Couldn\'t read your mentions', escHtml(d.error)); return; }
+  _mentions = d;
+  navCount('nav-mentions', d.new || 0);
+  renderMentions();
+}
+
+function editMention(id, box) { _mentionOpen = id; _mentionBox = box; renderMentions(); const t = document.getElementById('mention-text'); if (t) t.focus(); }
+
+async function mentionPost(path, body) {
+  return api('/api/mentions/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+}
+
+async function saveMention(id) {
+  const body = {};
+  body[_mentionBox] = document.getElementById('mention-text').value;
+  const res = await mentionPost(encodeURIComponent(id), body);
+  if (res && res.success) { showToast(_mentionBox === 'reply' ? 'Saved. Copy it and post it yourself.' : 'Saved.', 'success'); _mentionOpen = ''; }
+  else showToast(failMsg(res, 'Could not save that.'), 'error');
+  loadMentions();
+}
+
+async function copyMentionReply(id) {
+  const m = ((_mentions || {}).mentions || []).find(x => x.id === id);
+  if (!m) return;
+  try { await navigator.clipboard.writeText(m.reply); showToast('Copied. Open the post and paste it in.', 'success'); }
+  catch { showToast('Could not copy. Select the reply and copy it by hand.', 'error'); }
+}
+
+async function mentionStatus(id, status) {
+  const res = await mentionPost(encodeURIComponent(id) + '/status', {status: status});
+  if (!(res && res.success)) showToast(failMsg(res, 'That did not work.'), 'error');
+  loadMentions();
+}
+
+async function mentionLead(id) {
+  const res = await mentionPost(encodeURIComponent(id) + '/lead');
+  if (res && res.success) showToast(res.message || 'Added to People.', 'success');
+  else showToast(failMsg(res, 'Could not make a lead.'), 'error');
+  loadMentions();
+}
+
+async function loadMentionSetup() {
+  const el = document.getElementById('mentionsetup-body');
+  if (!el) return;
+  const d = await api('/api/mentions');
+  if (!d) { el.innerHTML = offlineState(); return; }
+  if (d.error) { el.innerHTML = emptyState(icon('alert'), 'Couldn\'t read brand mentions', escHtml(d.error)); return; }
+  _mentions = d;
+  const file = escHtml(d.config_file || 'sellbird.yaml');
+  const kinds = d.watch_kinds || {};
+  const watches = (d.watches || []).map(w =>
+    '<div class="row"><div class="grow"><p class="t">' + escHtml(w.term) + '</p><p class="s">' + escHtml(kinds[w.kind] || w.kind) +
+      ' · ' + nWord(w.found || 0, 'mention', 'mentions') + ' found' + (w.added_by === 'agent' && !w.active ? ' · proposed by your agent' : '') + '</p></div>' +
+    '<span class="tag ' + (w.active ? 'good' : '') + '">' + (w.active ? 'On' : 'Off') + '</span>' +
+    '<div class="row-acts"><button class="btn btn-secondary btn-sm" onclick="watchSet(' + jsq(w.id) + ',{active:' + (w.active ? 'false' : 'true') + '})">' +
+      (w.active ? 'Turn off' : 'Turn on') + '</button>' +
+      '<button class="btn btn-ghost btn-sm" onclick="watchSet(' + jsq(w.id) + ',{remove:true})">Remove</button></div></div>').join('');
+  const sources = (d.sources || []).map(s => {
+    const state = !s.on ? ['Off', ''] : s.ready ? ['On', 'good'] : ['Needs a key', 'wait'];
+    return '<div class="row"><div class="grow"><p class="t">' + escHtml(s.label) + '</p><p class="s">' + escHtml(s.cost) + '.' +
+      (s.needs.length ? ' Needs <code>' + s.needs.map(escHtml).join('</code> and <code>') + '</code> in .env.' : '') +
+      (!s.on ? ' Add <code>' + escHtml(s.key) + '</code> to <code>mentions.sources</code> in ' + file + ' to use it.' : '') + '</p></div>' +
+      '<span class="tag ' + state[1] + '">' + state[0] + '</span>' +
+      (s.on && !s.ready && s.needs.length ? fixBtn('Add the key', 'settings', '', 'btn-secondary') : '') +
+      (!s.on ? '<button type="button" class="btn btn-sm btn-ghost" onclick="copyPrompt(' + jsq('Turn on the ' + s.label + ' source for Sellbird mentions (add ' + s.key + ' to mentions.sources).') + ')">Ask your agent</button>' : '') + '</div>';
+  }).join('');
+  el.innerHTML = (d.last_problems ? '<div class="banner wait mode-banner">' + icon('alert') + '<div><b>The last check had a problem</b><p>' +
+      escHtml(d.last_problems) + '. The other sources still ran.</p></div></div>' : '') +
+    '<div class="secs">' +
+    '<section class="sec"><h2>Watching</h2><div class="w">' +
+      (watches || '<div class="row"><div class="grow"><p class="t">Nothing yet</p><p class="s">Start with your own company name. Nothing is searched until a term is on.</p></div></div>') +
+      '<p class="w-f">' + (d.last_check ? 'Last checked ' + relTime(d.last_check) + '. ' : '') + 'Checked every ' + d.check_every_hours +
+        ' hours while Sellbird runs, for posts from the last ' + d.lookback_days + ' days. Your agent can propose a term. Only you can turn one on.</p></div></section>' +
     '<section class="sec"><h2>Watch something</h2><div class="w pad">' +
       '<div class="form-row"><div class="form-group"><label class="form-label" for="watch-term">A name or a phrase</label>' +
         '<input class="form-input" id="watch-term" autocomplete="off" placeholder="Example Roofing" onkeydown="if (event.key === \'Enter\') addWatch()"></div>' +
