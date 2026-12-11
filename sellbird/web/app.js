@@ -1793,6 +1793,77 @@ async function saveCompleteConfig() {
   if (d && d.success) loadCompleteConfig();
 }
 
+async function downloadPortableBackup() {
+  const pass = document.getElementById('backup-passphrase');
+  const confirm = document.getElementById('backup-passphrase-confirm');
+  const button = document.getElementById('backup-export-button');
+  if (pass.value.length < 12 || pass.value !== confirm.value) {
+    showToast('Saisissez deux fois le même mot de passe, d’au moins 12 caractères.', 'error'); return;
+  }
+  button.disabled = true;
+  try {
+    const response = await authFetch('/api/settings/backup/export', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({passphrase: pass.value}),
+    });
+    if (await lockIfRefused(response)) return;
+    if (!response.ok) {
+      const error = await response.json().catch(() => null);
+      showToast(failMsg(error, 'La sauvegarde a échoué.'), 'error'); return;
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'sellbird-' + new Date().toISOString().slice(0, 10) + '.backup';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    showToast('Sauvegarde chiffrée téléchargée. Conservez le mot de passe séparément.', 'success');
+  } catch {
+    showToast('Téléchargement impossible.', 'error');
+  } finally {
+    pass.value = '';
+    confirm.value = '';
+    button.disabled = false;
+  }
+}
+
+async function importPortableBackup() {
+  const fileInput = document.getElementById('backup-file');
+  const pass = document.getElementById('backup-import-passphrase');
+  const confirm = document.getElementById('backup-replace-confirm');
+  const button = document.getElementById('backup-import-button');
+  const file = fileInput.files?.[0];
+  if (!file || !pass.value || !confirm.checked) {
+    showToast('Choisissez le fichier, saisissez son mot de passe et confirmez le remplacement.', 'error'); return;
+  }
+  if (file.size > 180 * 1024 * 1024) {
+    showToast('Le fichier de sauvegarde est trop volumineux.', 'error'); return;
+  }
+  button.disabled = true;
+  try {
+    const archive = await file.text();
+    const result = await api('/api/settings/backup/import', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({archive, passphrase: pass.value}),
+    });
+    if (!result?.success) {
+      showToast(failMsg(result, 'La restauration a échoué.'), 'error'); return;
+    }
+    showToast(result.message || 'Sauvegarde restaurée. Redémarrez le moteur.', 'success');
+    fileInput.value = '';
+    confirm.checked = false;
+    loadSettings();
+  } catch {
+    showToast('Fichier de sauvegarde illisible.', 'error');
+  } finally {
+    pass.value = '';
+    button.disabled = false;
+  }
+}
+
 async function testSmtp() {
   const d = await api('/api/settings/test-smtp', {method: 'POST'});
   showToast(d && d.success ? d.message : failMsg(d, 'Could not send test email.'),
