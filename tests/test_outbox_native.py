@@ -117,6 +117,26 @@ def make_handler(state, provider, intent="question"):
     return handler
 
 
+@pytest.mark.asyncio
+async def test_unreadable_review_rules_hold_autopilot_mail(state, monkeypatch):
+    import sellbird.agents.sender as sender_module
+
+    pid = await seed_prospect(state)
+    item_id = await state.add_outbox_item(
+        prospect_id=pid, to_email="jane@acme.com", subject="Votre site",
+        body="Bonjour Jane, souhaitez-vous parler de votre site ?",
+        kind="sequence", step=1, send_at=_now_iso(), status="approved",
+        approved_by="autopilot",
+    )
+    monkeypatch.setattr(sender_module, "autopilot_review",
+                        lambda *args, **kwargs: (_ for _ in ()).throw(PermissionError()))
+    sender = make_sender(state, FakeProvider(), require_approval=False)
+    item = await state.get_outbox_item(item_id)
+    prospect = await state.get_prospect(pid)
+    result = await sender._blocked(item, prospect, False)
+    assert result is not None and result[0] == "pending_review"
+
+
 async def seed_prospect(state, email="jane@acme.com", status="new", estatus="verified"):
     return await state.add_prospect(Prospect(
         first_name="Jane", last_name="Doe", title="VP", company="Acme",
