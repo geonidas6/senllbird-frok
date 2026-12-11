@@ -509,6 +509,31 @@
     </details>
   </div>
 
+  <div class="subhead">Sauvegarde et restauration</div>
+  <div class="card">
+    <h2>Emporter toute votre configuration</h2>
+    <p class="desc">La sauvegarde contient les réglages, mots de passe SMTP et IMAP, clés, boîtes connectées, règles personnalisées, prospects, campagnes et conversations. Elle est chiffrée avec le mot de passe ci-dessous avant de quitter ce serveur.</p>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label" for="backup-passphrase">Mot de passe de la sauvegarde (12 caractères minimum)</label>
+        <input class="form-input" id="backup-passphrase" type="password" autocomplete="new-password" spellcheck="false"></div>
+      <div class="form-group"><label class="form-label" for="backup-passphrase-confirm">Confirmer le mot de passe pour l’export</label>
+        <input class="form-input" id="backup-passphrase-confirm" type="password" autocomplete="new-password" spellcheck="false"></div>
+    </div>
+    <button type="button" class="btn btn-primary btn-sm" id="backup-export-button" onclick="downloadPortableBackup()">Télécharger la sauvegarde chiffrée</button>
+    <hr>
+    <p class="desc">Sur un autre serveur, déployez Sellbird avec son coffre de secrets actif, ouvrez cette page, sélectionnez le fichier et saisissez son mot de passe. Arrêtez le moteur avant l’import ; redémarrez-le après la restauration.</p>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label" for="backup-file">Fichier de sauvegarde</label>
+        <input class="form-input" id="backup-file" type="file" accept=".backup,application/octet-stream"></div>
+      <div class="form-group"><label class="form-label" for="backup-import-passphrase">Mot de passe du fichier</label>
+        <input class="form-input" id="backup-import-passphrase" type="password" autocomplete="off" spellcheck="false"></div>
+    </div>
+    <label class="check-line"><input id="backup-replace-confirm" type="checkbox"> Je comprends que l’import remplace la configuration et les données actuelles de ce serveur.</label>
+    <div class="form-row"><button type="button" class="btn btn-secondary btn-sm" id="backup-import-button" onclick="importPortableBackup()">Importer et restaurer</button>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="goTab('controls')">Ouvrir les commandes du moteur</button></div>
+    <p class="form-hint">Le mot de passe de la sauvegarde ne peut pas être récupéré. Les connexions personnelles aux CLI et les jetons d’accès du tableau de bord restent propres à chaque serveur.</p>
+  </div>
+
   <div class="subhead">Business discovery</div>
   <div class="card">
     <p class="desc">OpenStreetMap works without a key. Add an optional search provider here to find more companies and their websites, then run discovery from Find businesses. Saved keys remain private.</p>
