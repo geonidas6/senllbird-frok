@@ -1728,22 +1728,58 @@ async function loadSettings() {
 }
 
 let _configRevision = '';
+let _brainModelRequest = 0;
+function brainModelChanged() {
+  const custom = document.getElementById('brain-model-custom');
+  custom.style.display = document.getElementById('brain-model').value === '__other__' ? '' : 'none';
+}
+
+async function loadBrainModels(selected, refresh = false) {
+  const provider = document.getElementById('brain-provider').value;
+  const picker = document.getElementById('brain-model');
+  const custom = document.getElementById('brain-model-custom');
+  const status = document.getElementById('brain-model-status');
+  if (selected === undefined) {
+    selected = picker.value === '__other__' ? custom.value.trim() : (refresh ? picker.value : '');
+  }
+  const request = ++_brainModelRequest;
+  picker.disabled = true;
+  status.textContent = 'Chargement des modèles…';
+  const result = await api('/api/settings/models?provider=' + encodeURIComponent(provider) + (refresh ? '&refresh=true' : ''));
+  if (request !== _brainModelRequest || provider !== document.getElementById('brain-provider').value) return;
+  const models = Array.isArray(result?.models) ? result.models : [];
+  picker.innerHTML = '<option value="">Modèle par défaut de la CLI</option>' +
+    models.map(model => '<option value="' + escHtml(model) + '">' + escHtml(model) + '</option>').join('') +
+    (selected && !models.includes(selected)
+      ? '<option value="' + escHtml(selected) + '">Modèle actuel : ' + escHtml(selected) + '</option>' : '') +
+    '<option value="__other__">Autre modèle…</option>';
+  picker.value = selected || '';
+  picker.disabled = false;
+  status.textContent = models.length ? models.length + ' modèles proposés par ' + provider + '.' :
+    (result?.available ? 'Catalogue indisponible : saisissez un modèle ou utilisez celui par défaut.'
+      : 'CLI indisponible : vous pouvez conserver le modèle actuel.');
+  brainModelChanged();
+}
+
 async function loadCompleteConfig() {
   const d = await api('/api/settings/config');
   if (!d || d.error) return;
   _configRevision = d.revision || '';
   document.getElementById('complete-config').value = d.yaml || '';
   document.getElementById('brain-provider').value = d.provider || 'claude';
-  document.getElementById('brain-model').value = d.model || '';
+  await loadBrainModels(d.model || '');
   const available = Object.entries(d.binaries || {}).map(([name, yes]) => name + ': ' + (yes ? 'installed' : 'unavailable'));
   document.getElementById('brain-availability').textContent = available.join(' · ') +
     (d.running ? ' · Stop the engine before changing this configuration.' : '');
 }
 
 async function saveBrainSettings() {
+  const picker = document.getElementById('brain-model');
+  const model = picker.value === '__other__'
+    ? document.getElementById('brain-model-custom').value.trim() : picker.value;
   const d = await api('/api/settings/brain', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({provider: document.getElementById('brain-provider').value,
-      model: document.getElementById('brain-model').value.trim(), revision: _configRevision})});
+      model, revision: _configRevision})});
   showToast(d && d.success ? 'Engine saved. Start it from Engine.' : failMsg(d, 'Could not save engine.'),
     d && d.success ? 'success' : 'error');
   if (d && d.success) loadCompleteConfig();
