@@ -890,8 +890,12 @@ class Sender:
         if item.get("approved_by") != "you":
             # Nobody approved this one (autopilot): what a planted
             # instruction would add sends it back to you instead.
-            held = autopilot_review(item["subject"], self._outgoing_body(item), self.config,
-                                    recipient=item["to_email"])
+            try:
+                held = autopilot_review(item["subject"], self._outgoing_body(item), self.config,
+                                        recipient=item["to_email"])
+            except OSError as exc:
+                logger.warning("Sender: cannot read the outreach review rules (%s)", type(exc).__name__)
+                return "pending_review", HELD_FOR_REVIEW + "review rules are unavailable"
             if held:
                 logger.warning(f"Sender: holding email to {item['to_email']} for review: {held}")
                 return "pending_review", (HELD_FOR_REVIEW + "; ".join(held))[:300]
