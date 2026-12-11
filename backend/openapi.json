@@ -1,0 +1,53 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Sellbird Dashboard API",
+    "version": "0.5.0",
+    "description": "The same-origin JSON API used by the Sellbird dashboard. Mutations are persisted in the Sellbird SQLite/config storage."
+  },
+  "servers": [{"url": "/api"}],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Liveness",
+        "responses": {
+          "200": {
+            "description": "The API is serving",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Health"}}}
+          }
+        }
+      }
+    },
+    "/company": {
+      "get": {
+        "operationId": "getCompany",
+        "summary": "Read the configured company profile",
+        "responses": {"200": {"description": "Company profile"}, "401": {"$ref": "#/components/responses/Unauthorized"}}
+      },
+      "post": {
+        "operationId": "saveCompany",
+        "summary": "Persist one company profile section",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CompanyUpdate"}}}},
+        "responses": {"200": {"description": "Saved"}, "400": {"description": "Validation error"}, "401": {"$ref": "#/components/responses/Unauthorized"}}
+      }
+    },
+    "/offer": {
+      "get": {"operationId": "getOffer", "summary": "Read the persisted offer", "responses": {"200": {"description": "Offer"}, "401": {"$ref": "#/components/responses/Unauthorized"}}},
+      "post": {
+        "operationId": "saveOffer",
+        "summary": "Persist the offer",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OfferUpdate"}}}},
+        "responses": {"200": {"description": "Saved"}, "400": {"description": "Validation error"}, "401": {"$ref": "#/components/responses/Unauthorized"}}
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Health": {"type": "object", "required": ["status"], "properties": {"status": {"const": "ok"}}},
+      "CompanyUpdate": {"type": "object", "required": ["section", "fields"], "properties": {"section": {"type": "string"}, "fields": {"type": "object"}}},
+      "OfferUpdate": {"type": "object", "required": ["entry"], "properties": {"entry": {"type": "string", "maxLength": 300}, "ideas": {"type": "array", "items": {"type": "string"}}}}
+    },
+    "responses": {"Unauthorized": {"description": "A valid dashboard bearer token is required."}}
+  }
+}

@@ -1,0 +1,147 @@
+persona:
+  name: Patrice Atcu
+  company: Sefako
+  role: Développeur web et mobile
+  email: akotse.patrice@gmail.com
+  linkedin: ''
+  tone: professionnel, concret, respectueux
+product:
+  name: Services Sefako
+  description: 'Sefako conçoit des sites web et des applications web et mobiles sur
+    mesure. Sefako reprend aussi des projets existants : refonte, correction de bugs,
+    stabilisation et déploiement, y compris les applications créées avec des outils
+    de génération de code par IA.'
+  pricing: Sur devis
+  key_benefits:
+  - Création de sites web et d'applications web ou mobiles adaptés au besoin réel
+  - Refonte et amélioration d'un produit existant sans repartir de zéro
+  - Diagnostic et correction de bugs, stabilisation et déploiement
+  - Reprise d'une application développée avec une IA de génération de code
+  objection_responses: {}
+  offer:
+    primary: Création, refonte, correction, stabilisation et déploiement de sites
+      et d'applications, sur devis
+    entry: un échange de 15 minutes pour cadrer le projet ou comprendre un blocage
+      technique
+    goal: book_call
+    booking_method: ask_preference
+    booking_url: ''
+    meeting_duration: 15 minutes
+    meeting_owner: Patrice Atcu
+icp:
+  industries:
+  - commerces
+  - restaurants
+  - hôtels
+  - services professionnels
+  - startups
+  - e-commerce
+  - éditeurs SaaS
+  - associations
+  company_size: PME, startups et organisations ayant un projet web ou mobile, neuf
+    ou existant
+  titles:
+  - Fondateur
+  - Gérant
+  - Directeur général
+  - Responsable produit
+  - Responsable informatique
+  - CEO
+  - Founder
+  - CTO
+  geography:
+  - Lomé, Togo
+  - Paris, France
+  - Montréal, Canada
+  - Dakar, Sénégal
+  - Bruxelles, Belgique
+  - Abidjan, Côte d'Ivoire
+  - Genève, Suisse
+  - Cotonou, Bénin
+  - Kinshasa, République démocratique du Congo
+  - Ouagadougou, Burkina Faso
+  - Yaoundé, Cameroun
+  - Conakry, Guinée
+  - Bamako, Mali
+  - Libreville, Gabon
+  - Tunis, Tunisie
+  - Casablanca, Maroc
+  - Alger, Algérie
+  - Luxembourg, Luxembourg
+  - Port-au-Prince, Haïti
+  - Londres, Royaume-Uni
+  - New York, États-Unis
+  - Berlin, Allemagne
+  - Dubaï, Émirats arabes unis
+  - Singapour, Singapour
+  hiring_signals: []
+  worldwide: true
+channels:
+  email:
+    enabled: true
+    provider: smtp
+    max_daily_sends: 5
+    require_approval: false
+    send_to_risky: false
+    max_bounce_rate: 0.05
+    warmup:
+      start_date: ''
+      min_days: 14
+      start_sends: 5
+      daily_increase: 3
+      dkim_selector: ''
+    signature:
+      logo: ''
+      width: 120
+      alt: ''
+      link: ''
+      direction: auto
+    language: fr
+    contact_signature: 'Patrice Atcu | Sefako
+
+      Courriel : akotse.patrice@gmail.com
+
+      WhatsApp : +228 90 78 75 99
+
+      https://it-sefako.com'
+    new_threads_main_only: true
+    autopilot_hold_countries:
+    - CA
+    - DE
+    per_inbox_daily_cap: 5
+    min_write_score: 50
+    link_domains:
+    - it-sefako.com
+    phone_numbers:
+    - '+22890787599'
+    send_window:
+      start: 09:00
+      end: '17:00'
+      weekdays_only: true
+      recipient_timezone: true
+  linkedin:
+    enabled: false
+    max_daily_connections: 20
+    max_daily_messages: 10
+usage:
+  max_daily_claude_percent: 80
+  heartbeat_interval_minutes: 15
+  quiet_hours:
+    start: '22:00'
+    end: 07:00
+    timezone: Africa/Lome
+compliance:
+  postal_address: 18 BP 42, Lomé, Togo
+  opt_out_line: Si vous ne souhaitez plus recevoir de messages de ma part, dites-le-moi
+    simplement.
+  do_not_contact: []
+  precleared:
+    enabled: false
+    sender_country: ''
+    address_source: unknown
+    prospect_country: ''
+inbound:
+  form_senders: []
+brain:
+  provider: kilo
+  model: kilo/kilo-auto/free

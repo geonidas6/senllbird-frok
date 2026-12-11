@@ -1,0 +1,56 @@
+services:
+  service_public:
+    build:
+      context: .
+      args:
+        SELLBIRD_UID: ${SELLBIRD_UID:-${HARVEY_UID:-10001}}
+        SELLBIRD_GID: ${SELLBIRD_GID:-${HARVEY_GID:-10001}}
+    command: ["-m", "backend.server"]
+    environment:
+      SELLBIRD_HOME: /app
+      SELLBIRD_PUBLIC_HOST: sellbird.it-sefako.com
+      SELLBIRD_PUBLIC_ORIGIN: https://sellbird.it-sefako.com
+      PORT: "8765"
+      CODEX_HOME: /run/host-cli-auth/codex
+      SELLBIRD_KILO_AUTH_SOURCE: /run/host-cli-auth/kilo/auth.json
+      SELLBIRD_SECRET_KEY_FILE: /run/host-cli-auth/sellbird-secret.key
+    networks:
+      - default
+      - ade_proxy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=proxy_net"
+      - "traefik.http.routers.ade-sellbird-v2.rule=Host(`sellbird.it-sefako.com`)"
+      - "traefik.http.routers.ade-sellbird-v2.entrypoints=websecure"
+      - "traefik.http.routers.ade-sellbird-v2.tls=true"
+      - "traefik.http.routers.ade-sellbird-v2.tls.certresolver=myresolver"
+      - "traefik.http.routers.ade-sellbird-v2.service=ade-sellbird-v2"
+      - "traefik.http.services.ade-sellbird-v2.loadbalancer.server.port=8765"
+    volumes:
+      # Mount the checkout directory, not individual config files: setup and
+      # training atomically replace files and create sellbird.local.yaml.
+      # Source, configuration, knowledge, and data therefore survive recreation.
+      # Sellbird reads .env itself; env_file would pin stale values at creation.
+      - type: bind
+        source: .
+        target: /app
+        bind:
+          create_host_path: false
+      # Actual CLI executables installed on this host, not copies baked into
+      # the image. Codex is pinned to the protocol version Sellbird attests.
+      - ./.sellbird-cli/codex:/usr/local/bin/codex:ro
+      - /root/.kilo/bin/kilo:/usr/local/bin/kilo:ro
+      - /var/lib/sellbird-cli:/run/host-cli-auth:ro
+    restart: unless-stopped
+    init: true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  default: {}
+  ade_proxy:
+    external: true
+    name: proxy_net
