@@ -134,6 +134,38 @@ def _check_db(data: bytes, scratch: Path) -> set[str]:
         raise BackupError("La base de données de la sauvegarde est illisible.") from error
 
 
+def _capture_referenced_files(files: dict[str, bytes], root: Path) -> None:
+    """Make configured logo/email-rule paths work after moving to another host."""
+    config_name = "sellbird.local.yaml" if "sellbird.local.yaml" in files else "sellbird.yaml"
+    try:
+        document = yaml.safe_load(files[config_name])
+        if not isinstance(document, dict):
+            raise BackupError("La configuration Sellbird est invalide.")
+        email = (document.get("channels") or {}).get("email") or {}
+        signature = email.get("signature") or {}
+        writer = document.get("writer") or {}
+        references = ((signature, "logo", "signature-logo"),
+                      (writer, "email_rules", "email-rules"))
+        changed = False
+        for section, key, label in references:
+            value = str(section.get(key) or "").strip()
+            if not value:
+                continue
+            source = Path(value).expanduser()
+            if not source.is_absolute():
+                source = root / source
+            if source.is_symlink() or not source.is_file():
+                raise BackupError(f"Le fichier configuré « {key} » est introuvable.")
+            name = "data/portable-assets/" + label + source.suffix.lower()
+            files[name] = source.read_bytes()
+            section[key] = name
+            changed = True
+        if changed:
+            files[config_name] = yaml.safe_dump(document, sort_keys=False, allow_unicode=True).encode()
+    except (yaml.YAMLError, TypeError, AttributeError) as error:
+        raise BackupError("La configuration Sellbird est invalide.") from error
+
+
 def create_backup(root: Path, passphrase: str, secrets: SecretStore | None = None) -> bytes:
     """Return an encrypted JSON archive; plaintext never reaches the browser."""
     root = Path(root)
@@ -148,6 +180,10 @@ def create_backup(root: Path, passphrase: str, secrets: SecretStore | None = Non
         files[name] = content
     if not ("sellbird.local.yaml" in files or "sellbird.yaml" in files):
         raise BackupError("Aucune configuration Sellbird à sauvegarder.")
+    _capture_referenced_files(files, root)
+    total = sum(len(content) for content in files.values())
+    if total > MAX_PLAIN_BYTES or len(files) > MAX_FILES:
+        raise BackupError("La sauvegarde dépasse la taille maximale de 128 Mo.")
     with tempfile.TemporaryDirectory() as temporary:
         snapshot = Path(temporary) / "sellbird.db"
         if _snapshot_db(root / "data" / "sellbird.db", snapshot):
