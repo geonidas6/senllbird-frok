@@ -608,6 +608,56 @@ async def get_recommended():
 # ── Settings ──
 
 
+@app.post("/api/settings/backup/export")
+async def export_portable_backup(request: Request):
+    """Download all configuration, state and inbox secrets in a password-encrypted file."""
+    if getattr(request.state, "principal", "") != "user":
+        return JSONResponse({"message": "Seul le propriétaire peut exporter la sauvegarde."}, status_code=403)
+    from sellbird.portable_backup import BackupError, create_backup
+    body = await request.json()
+    if not isinstance(body, dict):
+        return JSONResponse({"message": "Requête invalide."}, status_code=400)
+    try:
+        archive = await asyncio.to_thread(create_backup, PROJECT_ROOT, body.get("passphrase"))
+    except BackupError as error:
+        return JSONResponse({"message": str(error)}, status_code=400)
+    except Exception:
+        logger.exception("Portable backup export failed")
+        return JSONResponse({"message": "La sauvegarde n’a pas pu être créée."}, status_code=500)
+    filename = "sellbird-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S") + ".backup"
+    return Response(content=archive, media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                             "Cache-Control": "no-store"})
+
+
+@app.post("/api/settings/backup/import")
+async def import_portable_backup(request: Request):
+    """Restore an encrypted backup after a full validation, with the engine stopped."""
+    if getattr(request.state, "principal", "") != "user":
+        return JSONResponse({"message": "Seul le propriétaire peut restaurer la sauvegarde."}, status_code=403)
+    if _check_sellbird_pid():
+        return JSONResponse({"message": "Arrêtez le moteur avant la restauration."}, status_code=409)
+    from sellbird.portable_backup import BackupError, MAX_ARCHIVE_BYTES, restore_backup
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > MAX_ARCHIVE_BYTES + 100_000:
+        return JSONResponse({"message": "Fichier de sauvegarde trop volumineux."}, status_code=413)
+    body = await request.json()
+    if not isinstance(body, dict) or not isinstance(body.get("archive"), str):
+        return JSONResponse({"message": "Fichier de sauvegarde manquant."}, status_code=400)
+    if len(body["archive"]) > MAX_ARCHIVE_BYTES:
+        return JSONResponse({"message": "Fichier de sauvegarde trop volumineux."}, status_code=413)
+    try:
+        result = await asyncio.to_thread(restore_backup, PROJECT_ROOT,
+                                         body["archive"].encode(), body.get("passphrase"))
+    except BackupError as error:
+        return JSONResponse({"message": str(error)}, status_code=400)
+    except Exception:
+        logger.exception("Portable backup restore failed")
+        return JSONResponse({"message": "La restauration a échoué ; vérifiez les droits du serveur."}, status_code=500)
+    return {"success": True, **result,
+            "message": "Configuration restaurée. Redémarrez le moteur pour l’appliquer."}
+
+
 _model_catalog_cache: dict[str, tuple[float, list[str]]] = {}
 
 
