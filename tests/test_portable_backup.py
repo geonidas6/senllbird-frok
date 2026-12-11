@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from sellbird.portable_backup import BackupError, create_backup, restore_backup
 from sellbird.secrets import MemorySecretBackend, SecretStore
@@ -32,6 +33,14 @@ def test_backup_restores_config_db_and_smtp_secrets(tmp_path):
     target.mkdir()
     _home(origin)
     _home(target)
+    logo = tmp_path / "logo.png"
+    logo.write_bytes(b"portable-logo")
+    rules = tmp_path / "rules.md"
+    rules.write_text("Règle externe.\n")
+    config = yaml.safe_load((origin / "sellbird.local.yaml").read_text())
+    config.setdefault("channels", {}).setdefault("email", {}).setdefault("signature", {})["logo"] = str(logo)
+    config.setdefault("writer", {})["email_rules"] = str(rules)
+    (origin / "sellbird.local.yaml").write_text(yaml.safe_dump(config))
     (target / ".env").write_text("SMTP_PASSWORD=old\n")
     (target / "data" / "gmail_token.json").write_text("old token")
     (target / "data" / "dashboard-token").write_text("target-session-token")
@@ -51,6 +60,11 @@ def test_backup_restores_config_db_and_smtp_secrets(tmp_path):
     assert result["secrets"] == 2
     assert (target / ".env").read_text() == (origin / ".env").read_text()
     assert (target / "skills" / "email_rules.md").read_text() == "Rédiger en français.\n"
+    restored_config = yaml.safe_load((target / "sellbird.local.yaml").read_text())
+    assert restored_config["channels"]["email"]["signature"]["logo"] == "data/portable-assets/signature-logo.png"
+    assert (target / "data" / "portable-assets" / "signature-logo.png").read_bytes() == b"portable-logo"
+    assert restored_config["writer"]["email_rules"] == "data/portable-assets/email-rules.md"
+    assert (target / "data" / "portable-assets" / "email-rules.md").read_text() == "Règle externe.\n"
     assert target_secrets.get("mailbox:test:smtp") == "extra-inbox-password"
     assert target_secrets.get("main:smtp") == "main-smtp-password"
     assert (target / "data" / "gmail_token.json").read_text() == '{"access_token":"oauth-token"}'
