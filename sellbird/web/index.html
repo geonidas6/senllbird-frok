@@ -492,9 +492,12 @@
     <p class="desc">Choose a CLI installed on this server. Save while the engine is stopped, then start it from Engine. Your company and sending settings are also editable below; the YAML editor exposes every remaining option.</p>
     <div class="form-row">
       <div class="form-group"><label class="form-label" for="brain-provider">CLI</label>
-        <select class="form-input" id="brain-provider"><option value="codex">Codex</option><option value="kilo">Kilo Code</option><option value="claude">Claude Code</option></select></div>
-      <div class="form-group"><label class="form-label" for="brain-model">Model <span class="hint">Optional; blank uses the CLI default</span></label>
-        <input class="form-input" id="brain-model" autocomplete="off" placeholder="CLI default"></div>
+        <select class="form-input" id="brain-provider" onchange="loadBrainModels()"><option value="codex">Codex</option><option value="kilo">Kilo Code</option><option value="claude">Claude Code</option></select></div>
+      <div class="form-group"><label class="form-label" for="brain-model">Modèle <span class="hint">Facultatif ; vide utilise la valeur par défaut de la CLI</span></label>
+        <select class="form-input" id="brain-model" onchange="brainModelChanged()"><option value="">Modèle par défaut de la CLI</option></select>
+        <input class="form-input" id="brain-model-custom" autocomplete="off" placeholder="Identifiant du modèle" style="display:none;margin-top:8px">
+        <p class="form-hint" id="brain-model-status"></p>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="loadBrainModels(undefined, true)">Actualiser les modèles</button></div>
     </div>
     <p class="form-hint" id="brain-availability"></p>
     <div class="form-row"><button type="button" class="btn btn-primary btn-sm" onclick="saveBrainSettings()">Save engine</button>
